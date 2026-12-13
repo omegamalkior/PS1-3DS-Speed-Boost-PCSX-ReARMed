@@ -1294,7 +1294,91 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     .cfi_endproc
 .endm
 
-poly_4bpp_g_asm_m poly_4bp_lgd0m0std_asm, 0, -1
+@ Dedicated 4bpp Gouraud span without dithering or semi-transparency.
+FUNCTION(poly_4bp_lgd0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
+    .cfi_startproc
+    mov     r12,sp
+    bic     sp, #31               @ align stack
+    sub     r12, r12, sp
+    stmfd   sp!,{r4-r11}
+    sub     sp, #32
+    str     r12,[sp, #0x18]       @ save sp_offset
+    str     lr, [sp, #0x1c]
+    .cfi_rel_offset lr, 0x1c
+    ldr     r3, [r1, 0x04]        @ clut
+    ldrd    r4, r5, [r1, 0x08]    @ u, v
+    ldrd    r10,r11,[r1, 0x18]    @ u_inc, v_inc
+    ldrh    r12,[r1, #0x2c]       @ b16
+    ldr     r6, [r1, #0x28]       @ g16|r16
+    ldr     r9, [r1, #0x10]       @ mask_v00u
+    pkhbt   r2, r12, r2, lsl #16  @ count|b16
+    ldr     r7, [r1, #0x30]       @ gr16_inc
+    ldr     r8, [r1, #0x34]       @ 0b16_inc
+    ldr     r1, [r1]              @ src_texels
+    pld_    r3                    @ clut
+    usub16  r6, r6, r7            @ g16|r16  adjust for loop
+    usub16  r2, r2, r8            @ b16
+    bic     r9, r9, #7            @ align U to an eight-texel word
+    stmia   sp, {r7-r9}           @ save gr16_inc, b16_inc, mask_v00u
+    @ load the first texel:
+    and     lr, r5, r9, lsr #(24-10) @ l_v & (l_v_msk=mask_v00u>>14)
+    and     r12,r4, r9, lsl #10
+    add     lr, r1, lr, lsl #1
+    add     r5, r5, r11
+    ldr     r7, [lr, r12, lsr #11]
+    sub     r0, r0, #2
+    subs    r2, r2, #1<<16
+    bmi     1f
+0:
+    ldr     r9, [sp, #0x08]
+    lsr     r12, r4, #8           @ use current U before advancing
+    add     r4, r4, r10
+    and     r12, r12, #0x1c
+    sub     r12, r12, #1
+    ror     r7, r7, r12
+    and     r7, r7, #0x1e         @ byte offset into CLUT
+    and     lr, r5, r9, lsr #14
+    and     r12, r4, r9, lsl #10
+    add     lr, r1, lr, lsl #1
+    add     r8, lr, r12, lsr #11
+    add     r5, r5, r11
+    ldrsh   r12, [r3, r7]
+    ldmia   sp, {r9, lr}          @ gr16_inc, b16_inc
+    @ the slow next texel load:
+    ldr     r7, [r8]
+    uadd16  r6, r6, r9            @ g16|r16 current
+    uadd16  r2, r2, lr            @ b16 current
+    tst     r12,r12
+    add     r0, r0, #2
+    beq     2f
+    uxtb16  lr, r6, ror #8        @ g16|r16 >> 8 & 0xff00ff
+    @ modulate/light
+    and     r9, r12, #0x001f      @ r
+    and     r8, r12, #0x03e0      @ g
+    smulbb  r9, r9, lr
+    smulbt  r8, r8, lr
+    uxtb    lr, r2, ror #8
+    and     r12,r12, #0x7c00      @ b
+    smulbb  lr, lr, r12
+    usat    r12, #5, r9, asr #7
+    usat    r8,  #5, r8, asr #12
+    usat    lr,  #5, lr, asr #17
+    orrmi   r12, #0x8000
+    orr     r12, r12, r8, lsl #5
+    orr     r12, r12, lr, lsl #10
+    strh    r12, [r0]
+2:
+    subs    r2, r2, #1<<16
+    bpl     0b
+1: @ done
+    @pld     [sp, #64]
+    ldr     r0, [sp, #0x18]       @ sp_offset
+    ldr     lr, [sp, #0x1c]
+    add     sp, sp, #32
+    ldmfd   sp!,{r4-r11}
+    add     sp, sp, r0
+    bx      lr
+    .cfi_endproc
 poly_4bpp_g_asm_m poly_4bp_lgd0m0st1_asm, 0,  1
 poly_4bpp_g_asm_m poly_4bp_lgd1m0std_asm, 1, -1
 poly_4bpp_g_asm_m poly_4bp_lgd1m0st1_asm, 1,  1
