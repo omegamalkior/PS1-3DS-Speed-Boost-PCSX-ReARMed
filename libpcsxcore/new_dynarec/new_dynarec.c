@@ -7633,6 +7633,25 @@ static noinline void pass1b_bt(struct compile_state *st)
 }
 
 // Basic liveness analysis for MIPS registers
+/* Recursive liveness analysis reuses the same register masks.
+ * Load them on ARM11 instead of repeating variable 64-bit shifts. */
+static inline uint64_t liveness_bit(unsigned int reg)
+{
+#ifdef _3DS
+#define REG_BITS(n) (1ULL << (n)), (2ULL << (n)), (4ULL << (n)), (8ULL << (n))
+  static const uint64_t bits[64] = {
+    REG_BITS(0),  REG_BITS(4),  REG_BITS(8),  REG_BITS(12),
+    REG_BITS(16), REG_BITS(20), REG_BITS(24), REG_BITS(28),
+    REG_BITS(32), REG_BITS(36), REG_BITS(40), REG_BITS(44),
+    REG_BITS(48), REG_BITS(52), REG_BITS(56), REG_BITS(60)
+  };
+#undef REG_BITS
+  return bits[reg];
+#else
+  return 1ULL << reg;
+#endif
+}
+
 static noinline void pass2b_unneeded_regs(struct compile_state *st,
   int istart, int iend, int r)
 {
@@ -7663,8 +7682,8 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
         gte_u=gte_u_unknown;
         st->branch_unneeded_reg[i]=u;
         // Merge in delay slot
-        u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-        u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+        u|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+        u&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
         u|=1;
         gte_u|=gte_rt[i+1];
         gte_u&=~gte_rs[i+1];
@@ -7684,13 +7703,13 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             temp_gte_u&=gte_unneeded[i+2];
           }
           // Merge in delay slot
-          temp_u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-          temp_u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+          temp_u|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+          temp_u&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
           temp_u|=1;
           temp_gte_u|=gte_rt[i+1];
           temp_gte_u&=~gte_rs[i+1];
-          temp_u|=(1LL<<dops[i].rt1)|(1LL<<dops[i].rt2);
-          temp_u&=~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+          temp_u|=(liveness_bit(dops[i].rt1))|(liveness_bit(dops[i].rt2));
+          temp_u&=~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
           temp_u|=1;
           temp_gte_u|=gte_rt[i];
           temp_gte_u&=~gte_rs[i];
@@ -7712,8 +7731,8 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             gte_u=gte_unneeded[(cinfo[i].ba - st->start)>>2];
             st->branch_unneeded_reg[i]=u;
             // Merge in delay slot
-            u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-            u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+            u|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+            u&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
             u|=1;
             gte_u|=gte_rt[i+1];
             gte_u&=~gte_rs[i+1];
@@ -7723,8 +7742,8 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             gte_b=gte_unneeded[(cinfo[i].ba - st->start)>>2];
             st->branch_unneeded_reg[i]=b;
             // Branch delay slot
-            b|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-            b&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+            b|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+            b&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
             b|=1;
             gte_b|=gte_rt[i+1];
             gte_b&=~gte_rs[i+1];
@@ -7741,14 +7760,14 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
     }
     //u=1; // DEBUG
     // Written registers are unneeded
-    u|=1LL<<dops[i].rt1;
-    u|=1LL<<dops[i].rt2;
+    u|=liveness_bit(dops[i].rt1);
+    u|=liveness_bit(dops[i].rt2);
     gte_u|=gte_rt[i];
     // Accessed registers are needed
-    u&=~(1LL<<dops[i].rs1);
-    u&=~(1LL<<dops[i].rs2);
+    u&=~(liveness_bit(dops[i].rs1));
+    u&=~(liveness_bit(dops[i].rs2));
     gte_u&=~gte_rs[i];
-    if(gte_rs[i]&&dops[i].rt1&&(st->unneeded_reg[i+1]&(1ll<<dops[i].rt1)))
+    if(gte_rs[i]&&dops[i].rt1&&(st->unneeded_reg[i+1]&(liveness_bit(dops[i].rt1))))
       gte_u|=gte_rs[i]&gte_unneeded[i+1]; // MFC2/CFC2 to dead register, unneeded
     if (dops[i].may_except || dops[i].itype == RFE)
     {
@@ -9369,45 +9388,30 @@ static noinline void pass6_clean_registers_r(struct compile_state *st,
         regs[i].dirty|=will_dirty_i;
         #ifndef DESTRUCTIVE_WRITEBACK
         regs[i].dirty&=wont_dirty_i;
-        if(dops[i].is_jump)
-        {
-          if (i < iend-1 && !dops[i].is_ujump) {
-            for(r=0;r<HOST_REGS;r++) {
-              if(r!=EXCLUDE_REG) {
-                if(regs[i].regmap[r]==regmap_pre[i+2][r]) {
-                  regs[i+2].wasdirty&=wont_dirty_i|~(1<<r);
-                }else {/*printf("i: %x (%d) mismatch(+2): %d\n",start+i*4,i,r);assert(!((wont_dirty_i>>r)&1));*/}
-              }
-            }
-          }
-        }
-        else
-        {
-          if(i<iend) {
-            for(r=0;r<HOST_REGS;r++) {
-              if(r!=EXCLUDE_REG) {
-                if(regs[i].regmap[r]==regmap_pre[i+1][r]) {
-                  regs[i+1].wasdirty&=wont_dirty_i|~(1<<r);
-                }else {/*printf("i: %x (%d) mismatch(+1): %d\n",start+i*4,i,r);assert(!((wont_dirty_i>>r)&1));*/}
-              }
-            }
+        /* Only set bits outside wont_dirty_i can be cleared. The delay
+         * slot of a conditional branch precedes its fall-through. */
+        int next = i + (dops[i].is_jump ? 2 : 1);
+        if (next <= iend && (!dops[i].is_jump || !dops[i].is_ujump)) {
+          u_int pending = regs[next].wasdirty & ~wont_dirty_i;
+          pending &= (1u << HOST_REGS) - 1;
+          while (pending) {
+            r = __builtin_ctz(pending);
+            pending &= pending - 1;
+            if (r != EXCLUDE_REG && regs[i].regmap[r] == regmap_pre[next][r])
+              regs[next].wasdirty &= ~(1u << r);
           }
         }
         #endif
     }
     // Deal with changed mappings
+    u_int mapped = 0;
     temp_will_dirty=will_dirty_i;
     temp_wont_dirty=wont_dirty_i;
     for(r=0;r<HOST_REGS;r++) {
       if(r!=EXCLUDE_REG) {
         int nr;
         if(regs[i].regmap[r]==regmap_pre[i][r]) {
-          if(wr) {
-            #ifndef DESTRUCTIVE_WRITEBACK
-            regs[i].wasdirty&=wont_dirty_i|~(1<<r);
-            #endif
-            regs[i].wasdirty|=will_dirty_i&(1<<r);
-          }
+          mapped |= 1u << r;
         }
         else if(regmap_pre[i][r]>=0&&(nr=get_rreg(rregmap_i,regmap_pre[i][r]))>=0) {
           // Register moved to a different register
@@ -9415,12 +9419,7 @@ static noinline void pass6_clean_registers_r(struct compile_state *st,
           wont_dirty_i&=~(1<<r);
           will_dirty_i|=((temp_will_dirty>>nr)&1)<<r;
           wont_dirty_i|=((temp_wont_dirty>>nr)&1)<<r;
-          if(wr) {
-            #ifndef DESTRUCTIVE_WRITEBACK
-            regs[i].wasdirty&=wont_dirty_i|~(1<<r);
-            #endif
-            regs[i].wasdirty|=will_dirty_i&(1<<r);
-          }
+          mapped |= 1u << r;
         }
         else {
           will_dirty_i&=~(1<<r);
@@ -9434,6 +9433,14 @@ static noinline void pass6_clean_registers_r(struct compile_state *st,
           }
         }
       }
+    }
+    /* Each iteration changes only its own bit. Apply the result once,
+     * leaving unmapped and excluded registers untouched. */
+    if (wr) {
+      #ifndef DESTRUCTIVE_WRITEBACK
+      regs[i].wasdirty &= wont_dirty_i | ~mapped;
+      #endif
+      regs[i].wasdirty |= will_dirty_i & mapped;
     }
   }
 }
