@@ -106,6 +106,8 @@ OBJS += libpcsxcore/gte.o libpcsxcore/gte_nf.o libpcsxcore/gte_divider.o
 ifeq "$(ARCH)" "arm"
 OBJS += libpcsxcore/gte_arm.o
 OBJS += libpcsxcore/gte_nf_arm.o
+OBJS += libpcsxcore/mdec_arm.o
+$(OBJDIR)/libpcsxcore/mdec.o: CFLAGS += -DMDEC_ARM_ASM
 else ifneq (,$(filter $(ARCH),aarch64 arm64))
 OBJS += libpcsxcore/gte_arm64.o
 OBJS += libpcsxcore/gte_nf_arm64.o
@@ -348,6 +350,15 @@ OBJS += $(LCHDR_LZMA)/Asm/arm64/LzmaDecOpt.o
 $(OBJDIR)/$(LCHDR_LZMA)/src/%.o: CFLAGS += -DZ7_LZMA_DEC_OPT
 endif
 $(OBJDIR)/$(LCHDR)/src/%.o: CFLAGS += -I$(LCHDR_LZMA)/include
+# On slower hw skip the sync header + ECC regeneration that most (all?) games
+# don't need. Block CRC must then be off too as it covers the ECC.
+# Subcode is needed for subchannel reads (libcrypt and such).
+$(OBJDIR)/$(LCHDR)/src/%.o: CFLAGS += -DWANT_SUBCODE=1
+ifneq (,$(filter $(ARCH),x86_64 aarch64 arm64))
+$(OBJDIR)/$(LCHDR)/src/%.o: CFLAGS += -DWANT_RAW_DATA_SECTOR=1 -DVERIFY_BLOCK_CRC=1
+else
+$(OBJDIR)/$(LCHDR)/src/%.o: CFLAGS += -DWANT_RAW_DATA_SECTOR=0 -DVERIFY_BLOCK_CRC=0
+endif
 OBJS += $(LCHDR_ZSTD)/zstddeclib.o
 $(OBJDIR)/libpcsxcore/cdriso.o: CFLAGS += -Wno-unused-function
 CFLAGS += -DHAVE_CHD -I$(LCHDR)/include
@@ -374,10 +385,14 @@ endif
 endif
 
 ifeq "$(PLATFORM)" "generic"
+OBJS += frontend/libpicofe/plat_dummy.o
+ifeq "$(HAVE_SDL)" "1"
 OBJS += frontend/libpicofe/in_sdl.o
 #OBJS += frontend/libpicofe/plat_sdl.o
-OBJS += frontend/libpicofe/plat_dummy.o
 OBJS += frontend/plat_sdl.o
+else
+OBJS += frontend/plat_dummy.o
+endif
 $(OBJDIR)/frontend/plat_sdl.o $(OBJDIR)/frontend/libpicofe/plat_sdl.o: CFLAGS += -DSDL_OVERLAY_2X
 $(OBJDIR)/frontend/menu.o: CFLAGS += -DSDL_OVERLAY_2X -DMENU_SHOW_VARSCALER=1
 ifeq "$(HAVE_EVDEV)" "1"
@@ -418,10 +433,14 @@ USE_FRONTEND = 1
 endif
 ifeq "$(PLATFORM)" "miyoo"
 HOMEPATH = /mnt
-OBJS += frontend/libpicofe/in_sdl.o
 OBJS += frontend/libpicofe/linux/in_evdev.o
 OBJS += frontend/libpicofe/plat_dummy.o
+ifeq "$(HAVE_SDL)" "1"
+OBJS += frontend/libpicofe/in_sdl.o
 OBJS += frontend/plat_sdl.o
+else
+OBJS += frontend/plat_dummy.o
+endif
 $(OBJDIR)/frontend/main.o $(OBJDIR)/frontend/menu.o: CFLAGS += -include frontend/320240/ui_miyoo.h
 USE_PLUGIN_LIB = 1
 USE_FRONTEND = 1
