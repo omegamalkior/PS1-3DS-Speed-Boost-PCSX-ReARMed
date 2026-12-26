@@ -1237,6 +1237,26 @@ static int regmap_eq(const signed char a[], const signed char b[])
 }
 
 // mask of host regs (except EXCLUDE_REG) that map the same mips reg in a and b
+/* Recursive liveness and register-allocation passes reuse the same 64-bit
+ * register masks. Load them from a 64-entry table on 32-bit ARM11 (_3DS)
+ * instead of repeating multi-instruction variable 64-bit shifts. */
+static inline uint64_t liveness_bit(unsigned int reg)
+{
+#ifdef _3DS
+#define REG_BITS(n) (1ULL << (n)), (2ULL << (n)), (4ULL << (n)), (8ULL << (n))
+  static const uint64_t bits[64] = {
+    REG_BITS(0),  REG_BITS(4),  REG_BITS(8),  REG_BITS(12),
+    REG_BITS(16), REG_BITS(20), REG_BITS(24), REG_BITS(28),
+    REG_BITS(32), REG_BITS(36), REG_BITS(40), REG_BITS(44),
+    REG_BITS(48), REG_BITS(52), REG_BITS(56), REG_BITS(60)
+  };
+#undef REG_BITS
+  return bits[reg & 63];
+#else
+  return 1ULL << reg;
+#endif
+}
+
 static u_int regmap_eq_mask(const signed char a[], const signed char b[])
 {
   u_int hr, m = 0;
@@ -6482,7 +6502,7 @@ static void ujump_assemble(struct compile_state *st, int i, const struct regstat
     ujump_assemble_write_ra(st, i); // writeback ra for DS
   ds_assemble(st, i+1, i_regs);
   uint64_t bc_unneeded=branch_regs[i].u;
-  bc_unneeded|=1|(1LL<<dops[i].rt1);
+  bc_unneeded|=1|(liveness_bit(dops[i].rt1));
   wb_invalidate(regs[i].regmap,branch_regs[i].regmap,regs[i].dirty,bc_unneeded);
   load_reg(regs[i].regmap,branch_regs[i].regmap,CCREG);
   int cc,adj;
@@ -6563,8 +6583,8 @@ static void rjump_assemble(struct compile_state *st, int i, const struct regstat
     rjump_assemble_write_ra(st, i);
   ds_assemble(st, i+1, i_regs);
   uint64_t bc_unneeded=branch_regs[i].u;
-  bc_unneeded|=1|(1LL<<dops[i].rt1);
-  bc_unneeded&=~(1LL<<dops[i].rs1);
+  bc_unneeded|=1|(liveness_bit(dops[i].rt1));
+  bc_unneeded&=~(liveness_bit(dops[i].rs1));
   wb_invalidate(regs[i].regmap,branch_regs[i].regmap,regs[i].dirty,bc_unneeded);
   load_regs(regs[i].regmap,branch_regs[i].regmap,dops[i].rs1,CCREG);
   cc=get_reg(branch_regs[i].regmap,CCREG);
@@ -6738,7 +6758,7 @@ static void cjump_assemble(struct compile_state *st, int i, const struct regstat
     ds_assemble(st, i+1, i_regs);
     int adj;
     uint64_t bc_unneeded=branch_regs[i].u;
-    bc_unneeded&=~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+    bc_unneeded&=~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
     bc_unneeded|=1;
     wb_invalidate(regs[i].regmap,branch_regs[i].regmap,regs[i].dirty,bc_unneeded);
     load_regs(regs[i].regmap,branch_regs[i].regmap,dops[i].rs1,dops[i].rs2);
@@ -6906,7 +6926,7 @@ static void cjump_assemble(struct compile_state *st, int i, const struct regstat
     } // if(!unconditional)
     int adj;
     uint64_t ds_unneeded=branch_regs[i].u;
-    ds_unneeded&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+    ds_unneeded&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
     ds_unneeded|=1;
     // branch taken
     if(!nop) {
@@ -7026,7 +7046,7 @@ static void sjump_assemble(struct compile_state *st, int i, const struct regstat
     ds_assemble(st, i+1, i_regs);
     int adj;
     uint64_t bc_unneeded=branch_regs[i].u;
-    bc_unneeded&=~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+    bc_unneeded&=~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
     bc_unneeded|=1;
     wb_invalidate(regs[i].regmap,branch_regs[i].regmap,regs[i].dirty,bc_unneeded);
     load_regs(regs[i].regmap,branch_regs[i].regmap,dops[i].rs1,dops[i].rs1);
@@ -7174,7 +7194,7 @@ static void sjump_assemble(struct compile_state *st, int i, const struct regstat
     }
     int adj;
     uint64_t ds_unneeded=branch_regs[i].u;
-    ds_unneeded&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+    ds_unneeded&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
     ds_unneeded|=1;
     // branch taken
     if(!nevertaken) {
@@ -8165,8 +8185,8 @@ static void disassemble_one(struct compile_state *st, int i, u_int src)
         int gr=(src>>11)&0x1F;
         switch(op2)
         {
-          case 0x00: gte_rs[i]=1ll<<gr; break; // MFC2
-          case 0x04: gte_rt[i]=1ll<<gr; break; // MTC2
+          case 0x00: gte_rs[i]=liveness_bit(gr); break; // MFC2
+          case 0x04: gte_rt[i]=liveness_bit(gr); break; // MTC2
           case 0x02: gte_rs[i]=1ll<<(gr+32); break; // CFC2
           case 0x06: gte_rt[i]=1ll<<(gr+32); break; // CTC2
         }
@@ -8478,8 +8498,8 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
         gte_u=gte_u_unknown;
         st->branch_unneeded_reg[i]=u;
         // Merge in delay slot
-        u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-        u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+        u|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+        u&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
         u|=1;
         gte_u|=gte_rt[i+1];
         gte_u&=~gte_rs[i+1];
@@ -8499,13 +8519,13 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             temp_gte_u&=gte_unneeded[i+2];
           }
           // Merge in delay slot
-          temp_u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-          temp_u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+          temp_u|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+          temp_u&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
           temp_u|=1;
           temp_gte_u|=gte_rt[i+1];
           temp_gte_u&=~gte_rs[i+1];
-          temp_u|=(1LL<<dops[i].rt1)|(1LL<<dops[i].rt2);
-          temp_u&=~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+          temp_u|=(liveness_bit(dops[i].rt1))|(liveness_bit(dops[i].rt2));
+          temp_u&=~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
           temp_u|=1;
           temp_gte_u|=gte_rt[i];
           temp_gte_u&=~gte_rs[i];
@@ -8527,8 +8547,8 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             gte_u=gte_unneeded[(cinfo[i].ba - st->start)>>2];
             st->branch_unneeded_reg[i]=u;
             // Merge in delay slot
-            u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-            u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+            u|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+            u&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
             u|=1;
             gte_u|=gte_rt[i+1];
             gte_u&=~gte_rs[i+1];
@@ -8538,8 +8558,8 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             gte_b=gte_unneeded[(cinfo[i].ba - st->start)>>2];
             st->branch_unneeded_reg[i]=b;
             // Branch delay slot
-            b|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-            b&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
+            b|=(liveness_bit(dops[i+1].rt1))|(liveness_bit(dops[i+1].rt2));
+            b&=~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
             b|=1;
             gte_b|=gte_rt[i+1];
             gte_b&=~gte_rs[i+1];
@@ -8556,14 +8576,14 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
     }
     //u=1; // DEBUG
     // Written registers are unneeded
-    u|=1LL<<dops[i].rt1;
-    u|=1LL<<dops[i].rt2;
+    u|=liveness_bit(dops[i].rt1);
+    u|=liveness_bit(dops[i].rt2);
     gte_u|=gte_rt[i];
     // Accessed registers are needed
-    u&=~(1LL<<dops[i].rs1);
-    u&=~(1LL<<dops[i].rs2);
+    u&=~(liveness_bit(dops[i].rs1));
+    u&=~(liveness_bit(dops[i].rs2));
     gte_u&=~gte_rs[i];
-    if(gte_rs[i]&&dops[i].rt1&&(st->unneeded_reg[i+1]&(1ll<<dops[i].rt1)))
+    if(gte_rs[i]&&dops[i].rt1&&(st->unneeded_reg[i+1]&(liveness_bit(dops[i].rt1))))
       gte_u|=gte_rs[i]&gte_unneeded[i+1]; // MFC2/CFC2 to dead register, unneeded
     if (dops[i].may_except || dops[i].itype == RFE)
     {
@@ -8672,15 +8692,15 @@ static noinline void pass3_register_alloc(struct compile_state *st)
     regs[i].loadedconst=0;
     if (!dops[i].is_jump) {
       if(i+1<st->slen) {
-        current.u=st->unneeded_reg[i+1]&~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+        current.u=st->unneeded_reg[i+1]&~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
         current.u|=1;
       } else {
         current.u=1;
       }
     } else {
       if(i+1<st->slen) {
-        current.u=st->branch_unneeded_reg[i]&~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
-        current.u&=~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+        current.u=st->branch_unneeded_reg[i]&~((liveness_bit(dops[i+1].rs1))|(liveness_bit(dops[i+1].rs2)));
+        current.u&=~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
         current.u|=1;
       } else {
         SysPrintf("oops, branch at end of block with no delay slot @%08x\n", st->start + i*4);
@@ -8696,7 +8716,7 @@ static noinline void pass3_register_alloc(struct compile_state *st)
       }else{
         current.u=st->branch_unneeded_reg[i-1];
       }
-      current.u&=~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+      current.u&=~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
       current.u|=1;
       struct regstat temp;
       memcpy(&temp,&current,sizeof(current));
@@ -9016,7 +9036,7 @@ static noinline void pass3_register_alloc(struct compile_state *st)
           memcpy(&branch_regs[i-1],&current,sizeof(current));
           branch_regs[i-1].isconst=0;
           branch_regs[i-1].wasconst=0;
-          branch_regs[i-1].u=st->branch_unneeded_reg[i-1]&~((1LL<<dops[i-1].rs1)|(1LL<<dops[i-1].rs2));
+          branch_regs[i-1].u=st->branch_unneeded_reg[i-1]&~((liveness_bit(dops[i-1].rs1))|(liveness_bit(dops[i-1].rs2)));
           alloc_cc(&branch_regs[i-1],i-1);
           dirty_reg(&branch_regs[i-1],CCREG);
           if(dops[i-1].rt1==31) { // JAL
@@ -9030,7 +9050,7 @@ static noinline void pass3_register_alloc(struct compile_state *st)
           memcpy(&branch_regs[i-1],&current,sizeof(current));
           branch_regs[i-1].isconst=0;
           branch_regs[i-1].wasconst=0;
-          branch_regs[i-1].u=st->branch_unneeded_reg[i-1]&~((1LL<<dops[i-1].rs1)|(1LL<<dops[i-1].rs2));
+          branch_regs[i-1].u=st->branch_unneeded_reg[i-1]&~((liveness_bit(dops[i-1].rs1))|(liveness_bit(dops[i-1].rs2)));
           alloc_cc(&branch_regs[i-1],i-1);
           dirty_reg(&branch_regs[i-1],CCREG);
           alloc_reg(st,&branch_regs[i-1],i-1,dops[i-1].rs1);
@@ -9056,14 +9076,14 @@ static noinline void pass3_register_alloc(struct compile_state *st)
                (dops[i-1].rs2&&(dops[i-1].rs2==dops[i].rt1||dops[i-1].rs2==dops[i].rt2))) {
               // The delay slot overwrote one of our conditions
               // Delay slot goes after the test (in order)
-              current.u=st->branch_unneeded_reg[i-1]&~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+              current.u=st->branch_unneeded_reg[i-1]&~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
               current.u|=1;
               delayslot_alloc(st,&current,i);
               current.isconst=0;
             }
             else
             {
-              current.u=st->branch_unneeded_reg[i-1]&~((1LL<<dops[i-1].rs1)|(1LL<<dops[i-1].rs2));
+              current.u=st->branch_unneeded_reg[i-1]&~((liveness_bit(dops[i-1].rs1))|(liveness_bit(dops[i-1].rs2)));
               // Alloc the branch condition registers
               if(dops[i-1].rs1) alloc_reg(st,&current,i-1,dops[i-1].rs1);
               if(dops[i-1].rs2) alloc_reg(st,&current,i-1,dops[i-1].rs2);
@@ -9082,14 +9102,14 @@ static noinline void pass3_register_alloc(struct compile_state *st)
             if(dops[i-1].rs1==dops[i].rt1||dops[i-1].rs1==dops[i].rt2) {
               // The delay slot overwrote the branch condition
               // Delay slot goes after the test (in order)
-              current.u=st->branch_unneeded_reg[i-1]&~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+              current.u=st->branch_unneeded_reg[i-1]&~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
               current.u|=1;
               delayslot_alloc(st,&current,i);
               current.isconst=0;
             }
             else
             {
-              current.u=st->branch_unneeded_reg[i-1]&~(1LL<<dops[i-1].rs1);
+              current.u=st->branch_unneeded_reg[i-1]&~(liveness_bit(dops[i-1].rs1));
               // Alloc the branch condition register
               alloc_reg(st,&current,i-1,dops[i-1].rs1);
             }
@@ -9107,14 +9127,14 @@ static noinline void pass3_register_alloc(struct compile_state *st)
             if(dops[i-1].rs1==dops[i].rt1||dops[i-1].rs1==dops[i].rt2) {
               // The delay slot overwrote the branch condition
               // Delay slot goes after the test (in order)
-              current.u=st->branch_unneeded_reg[i-1]&~((1LL<<dops[i].rs1)|(1LL<<dops[i].rs2));
+              current.u=st->branch_unneeded_reg[i-1]&~((liveness_bit(dops[i].rs1))|(liveness_bit(dops[i].rs2)));
               current.u|=1;
               delayslot_alloc(st,&current,i);
               current.isconst=0;
             }
             else
             {
-              current.u=st->branch_unneeded_reg[i-1]&~(1LL<<dops[i-1].rs1);
+              current.u=st->branch_unneeded_reg[i-1]&~(liveness_bit(dops[i-1].rs1));
               // Alloc the branch condition register
               alloc_reg(st,&current,i-1,dops[i-1].rs1);
             }
@@ -10235,6 +10255,7 @@ static noinline void pass6_clean_registers_r(struct compile_state *st,
         #endif
         regs[i].wasdirty|=will_dirty_i&m;
       }
+      u_int moved = 0;
       m = ~m & hr_mask;
       for (; m; m &= m - 1) {
         int nr;
@@ -10245,12 +10266,7 @@ static noinline void pass6_clean_registers_r(struct compile_state *st,
           wont_dirty_i&=~(1<<r);
           will_dirty_i|=((temp_will_dirty>>nr)&1)<<r;
           wont_dirty_i|=((temp_wont_dirty>>nr)&1)<<r;
-          if(wr) {
-            #ifndef DESTRUCTIVE_WRITEBACK
-            regs[i].wasdirty&=wont_dirty_i|~(1<<r);
-            #endif
-            regs[i].wasdirty|=will_dirty_i&(1<<r);
-          }
+          moved |= 1u << r;
         }
         else {
           will_dirty_i&=~(1<<r);
@@ -10263,6 +10279,12 @@ static noinline void pass6_clean_registers_r(struct compile_state *st,
             /*printf("i: %x (%d) mismatch: %d\n",start+i*4,i,r);assert(!((will_dirty>>r)&1));*/
           }
         }
+      }
+      if (wr && moved) {
+        #ifndef DESTRUCTIVE_WRITEBACK
+        regs[i].wasdirty &= wont_dirty_i | ~moved;
+        #endif
+        regs[i].wasdirty |= will_dirty_i & moved;
       }
     }
   }
