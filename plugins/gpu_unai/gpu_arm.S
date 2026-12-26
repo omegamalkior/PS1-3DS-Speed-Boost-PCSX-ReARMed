@@ -935,7 +935,7 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
 .else
     tst     r12,r12
     beq     0b
-.if \light && \semit != 1
+.if \light
     modulate \light, r12, r10, r11, r7, r8, lr
 .endif
 .if \semit == 0
@@ -944,6 +944,22 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     bpl     0b
     pld_    r0, #32
     semitrans0 r12, r7, lr
+.elseif \semit == 1 || \semit == 3
+    ldrhmi  r7, [r0]
+    strhpl  r12,[r0]
+    bpl     0b
+    mov     r12,r12,lsl #17
+.if \semit == 3
+    mov     r12,r12,lsr #19
+    bic     r12,r12,#(0x0c60>>2)
+.else
+    mov     r12,r12,lsr #17
+.endif
+    bic     r7, r7, #0x8000
+    mov     r8, #0x0420
+    orr     r8, r8, #1
+    semitrans13p r12, r7, r8, lr
+    orr     r12,r12,#0x8000
 .endif
     strh    r12,[r0]
     b       0b
@@ -1064,7 +1080,7 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
 .else
     tst     r12,r12
     beq     0b
-.if \light && \semit != 1
+.if \light
     modulate \light, r12, r10, r11, r5, r6, lr
 .endif
 .if \semit == 0
@@ -1074,6 +1090,23 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     bpl     0b
     pld_    r0, #32
     semitrans0 r12, r6, lr
+.elseif \semit == 1 || \semit == 3
+    ldrhmi  r6, [r0]
+    strhpl  r12,[r0]
+    ldmiapl sp, {r5,r6}
+    bpl     0b
+    mov     r12,r12,lsl #17
+.if \semit == 3
+    mov     r12,r12,lsr #19
+    bic     r12,r12,#(0x0c60>>2)
+.else
+    mov     r12,r12,lsr #17
+.endif
+    bic     r6, r6, #0x8000
+    mov     r5, #0x0420
+    orr     r5, r5, #1
+    semitrans13p r12, r6, r5, lr
+    orr     r12,r12,#0x8000
 .endif
     strh    r12,[r0]
     ldmia   sp, {r5,r6}
@@ -1100,10 +1133,88 @@ poly_4_8bpp_asm_m poly_8bp_l1d0m0std_asm, 8, 1, -1
 poly_4_8bpp_asm_m poly_8bp_l1d0m0st0_asm, 8, 1,  0
 poly_4_8bpp_asm_m poly_8bp_l1d1m0std_asm, 8, 2, -1
 poly_4_8bpp_asm_m poly_8bp_l1d1m0st0_asm, 8, 2,  0
+poly_4_8bpp_asm_m poly_4bp_l0d0m0st1_asm, 4, 0,  1
+poly_4_8bpp_asm_m poly_4bp_l0d0m0st3_asm, 4, 0,  3
+poly_4_8bpp_asm_m poly_4bp_l1d0m0st1_asm, 4, 1,  1
+poly_4_8bpp_asm_m poly_4bp_l1d0m0st3_asm, 4, 1,  3
+poly_4_8bpp_asm_m poly_4bp_l1d1m0st1_asm, 4, 2,  1
+poly_4_8bpp_asm_m poly_4bp_l1d1m0st3_asm, 4, 2,  3
+poly_4_8bpp_asm_m poly_8bp_l0d0m0st1_asm, 8, 0,  1
+poly_4_8bpp_asm_m poly_8bp_l0d0m0st3_asm, 8, 0,  3
+poly_4_8bpp_asm_m poly_8bp_l1d0m0st1_asm, 8, 1,  1
+poly_4_8bpp_asm_m poly_8bp_l1d0m0st3_asm, 8, 1,  3
+poly_4_8bpp_asm_m poly_8bp_l1d1m0st1_asm, 8, 2,  1
+poly_4_8bpp_asm_m poly_8bp_l1d1m0st3_asm, 8, 2,  3
 poly_4_8bpp_asm_m poly_4bp_lcd0m0std_asm, 4, 0, -1, 1
 poly_4_8bpp_asm_m poly_4bp_lcd0m0st0_asm, 4, 0,  0, 1
+poly_4_8bpp_asm_m poly_4bp_lcd0m0st1_asm, 4, 0,  1, 1
+poly_4_8bpp_asm_m poly_4bp_lcd0m0st3_asm, 4, 0,  3, 1
 poly_4_8bpp_asm_m poly_8bp_lcd0m0std_asm, 8, 0, -1, 1
 poly_4_8bpp_asm_m poly_8bp_lcd0m0st0_asm, 8, 0,  0, 1
+poly_4_8bpp_asm_m poly_8bp_lcd0m0st1_asm, 8, 0,  1, 1
+poly_4_8bpp_asm_m poly_8bp_lcd0m0st3_asm, 8, 0,  3, 1
+
+@ Unlit 16bpp direct-texture polygon span (CF = 0x060)
+FUNCTION(poly_16bp_l0d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int count)
+    .cfi_startproc
+    cmp     r2, #0
+    bxle    lr
+    stmfd   sp!, {r4-r9,lr}
+    .cfi_def_cfa_offset 4*7
+    .cfi_rel_offset lr, 4*6
+    ldr     r4, [r1, #0x08]       @ u
+    ldr     r7, [r1, #0x0c]       @ v
+    ldr     r6, [r1, #0x10]       @ mask_v00u
+    ldr     r5, [r1, #0x18]       @ u_inc
+    ldr     r8, [r1, #0x1c]       @ v_inc
+    ldr     r1, [r1]              @ TBA (u16*)
+    sub     r0, r0, #2
+    tst     r8, r8
+    bne     10f
+
+    @ no_vinc:
+    and     lr, r7, r6, lsr #14
+    add     r1, r1, lr, lsl #1
+    mov     r6, r6, lsl #10
+0:
+    and     r7, r4, r6
+    mov     r7, r7, lsr #9
+    ldrh    r12,[r1, r7]
+    add     r4, r4, r5
+    add     r0, r0, #2
+    tst     r12,r12
+    strhne  r12,[r0]
+    subs    r2, r2, #1
+    bgt     0b
+    ldmfd   sp!, {r4-r9,pc}
+
+10: @ use_vinc (software-pipelined, no past-end load):
+    and     lr, r7, r6, lsr #14
+    and     r12,r4, r6, lsl #10
+    add     lr, r1, lr, lsl #1
+    add     lr, lr, r12, lsr #9
+    ldrh    r9, [lr]
+    subs    r2, r2, #1
+    beq     2f
+0:
+    add     r4, r4, r5
+    add     r7, r7, r8
+    and     lr, r7, r6, lsr #14
+    and     r12,r4, r6, lsl #10
+    add     lr, r1, lr, lsl #1
+    add     lr, lr, r12, lsr #9
+    mov     r3, r9
+    ldrh    r9, [lr]
+    add     r0, r0, #2
+    tst     r3, r3
+    strhne  r3, [r0]
+    subs    r2, r2, #1
+    bgt     0b
+2:
+    tst     r9, r9
+    strhne  r9, [r0, #2]
+    ldmfd   sp!, {r4-r9,pc}
+    .cfi_endproc
 
 @ light a clut for the "lc" functions above, which then need no lighting
 @ out: 0 if transparent, else the lit color | 1<<16 | stp<<31,
