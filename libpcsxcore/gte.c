@@ -558,7 +558,7 @@ static inline s32 divide(u32 *flags, u16 h, u16 sz3)
 	return 0x1ffff;
 }
 
-#ifdef HAVE_ARMV5
+#if defined(HAVE_ARMV5) && !defined(FLAGLESS)
 
 #define gteMAC123f gteMAC123f_arm
 

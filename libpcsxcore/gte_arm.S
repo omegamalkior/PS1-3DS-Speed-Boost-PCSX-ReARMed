@@ -1097,6 +1097,25 @@ FUNCTION(gteNCLIP_nf_armv6):
     bx       lr
     .size    gteNCLIP_nf_armv6, .-gteNCLIP_nf_armv6
 
+/* Flagless AVSZ3: triangle depth average + OTZ saturation in ARMv6. */
+FUNCTION(gteAVSZ3_nf_arm):
+    ldrh     r1, [r0, #4*17]
+    ldrh     r2, [r0, #4*18]
+    ldrh     r3, [r0, #4*19]
+    add      r1, r1, r2
+    add      r1, r1, r3
+    ldrsh    r2, [r0, #4*(32+29)]
+    smull    r3, r12, r2, r1
+    str      r3, [r0, #4*24]
+    lsr      r3, r3, #12
+    orr      r3, r3, r12, lsl #20
+    usat     r3, #16, r3
+    strh     r3, [r0, #4*7]
+    mov      r1, #0
+    str      r1, [r0, #4*(32+31)]
+    bx       lr
+    .size    gteAVSZ3_nf_arm, .-gteAVSZ3_nf_arm
+
 /* Flagless AVSZ4: quad depth average + OTZ saturation in ARMv6. */
 FUNCTION(gteAVSZ4_nf_arm):
     ldrh     r1, [r0, #4*16]

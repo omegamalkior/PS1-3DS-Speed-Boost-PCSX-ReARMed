@@ -660,6 +660,41 @@ FUNCTION(\name):
     .cfi_endproc
 .endm
 
+@ Opaque flat untextured polygon span (CF = 0x000, 0x001, 0x200, 0x201)
+FUNCTION(poly_utx_l0d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int count)
+    .cfi_startproc
+    cmp     r2, #0
+    bxle    lr
+    ldrh    r1, [r1, #0x38]        @ PixelData (u16)
+    tst     r0, #2
+    beq     1f
+    strh    r1, [r0], #2
+    subs    r2, r2, #1
+    bxeq    lr
+1:
+    orr     r1, r1, r1, lsl #16
+    subs    r2, r2, #8
+    blt     3f
+    mov     r3, r1
+    mov     r12, r1
+    push    {r4, lr}
+    mov     r4, r1
+2:
+    stmia   r0!, {r1, r3, r4, r12}
+    subs    r2, r2, #8
+    bge     2b
+    pop     {r4, lr}
+3:
+    adds    r2, r2, #8
+    bxeq    lr
+4:
+    subs    r2, r2, #2
+    strge   r1, [r0], #4
+    bgt     4b
+    strhmi  r1, [r0]
+    bx      lr
+    .cfi_endproc
+
 poly_untex_st_m poly_utx_l0d0m0st0_asm, 0
 poly_untex_st_m poly_utx_l0d0m0st1_asm, 1
 poly_untex_st_m poly_utx_l0d0m0st3_asm, 3
@@ -1381,17 +1416,33 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     add     r8,  r8, r12, lsl #7
     add     lr,  lr, r11, lsl #7
 .endif
-.if \semit >= 0
-    ldrd    r10, r11, [sp, #0x10] @ restore u_inc, v_inc
-.elseif \is_dither
-    ldr     r10, [sp, #0x10]      @ restore u_inc
-.endif
     usat    r12, #5, r9, asr #7
     usat    r8,  #5, r8, asr #12
     usat    lr,  #5, lr, asr #17
     orrmi   r12, #0x8000
     orr     r12, r12, r8, lsl #5
     orr     r12, r12, lr, lsl #10
+.if \semit == 0
+    bpl     3f
+    semitrans0 r12, r11, r8
+3:
+.elseif \semit == 3
+    bpl     3f
+    mov     r12, r12, lsl #17
+    mov     r12, r12, lsr #19
+    bic     r12, r12, #(0x0c60>>2)
+    bic     r11, r11, #0x8000
+    mov     r9,  #0x0420
+    orr     r9,  r9, #1
+    semitrans13p r12, r11, r9, r8
+    orr     r12, r12, #0x8000
+3:
+.endif
+.if \semit >= 0
+    ldrd    r10, r11, [sp, #0x10] @ restore u_inc, v_inc
+.elseif \is_dither
+    ldr     r10, [sp, #0x10]      @ restore u_inc
+.endif
     strh    r12, [r0]
     b       0b
 1: @ done
@@ -1490,12 +1541,21 @@ FUNCTION(poly_4bp_lgd0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int c
     add     sp, sp, r0
     bx      lr
     .cfi_endproc
+poly_4bpp_g_asm_m poly_4bp_lgd0m0st0_asm, 0,  0
 poly_4bpp_g_asm_m poly_4bp_lgd0m0st1_asm, 0,  1
+poly_4bpp_g_asm_m poly_4bp_lgd0m0st3_asm, 0,  3
 poly_4bpp_g_asm_m poly_4bp_lgd1m0std_asm, 1, -1
+poly_4bpp_g_asm_m poly_4bp_lgd1m0st0_asm, 1,  0
 poly_4bpp_g_asm_m poly_4bp_lgd1m0st1_asm, 1,  1
+poly_4bpp_g_asm_m poly_4bp_lgd1m0st3_asm, 1,  3
 poly_4bpp_g_asm_m poly_8bp_lgd0m0std_asm, 0, -1, 8
+poly_4bpp_g_asm_m poly_8bp_lgd0m0st0_asm, 0,  0, 8
 poly_4bpp_g_asm_m poly_8bp_lgd0m0st1_asm, 0,  1, 8
+poly_4bpp_g_asm_m poly_8bp_lgd0m0st3_asm, 0,  3, 8
 poly_4bpp_g_asm_m poly_8bp_lgd1m0std_asm, 1, -1, 8
+poly_4bpp_g_asm_m poly_8bp_lgd1m0st0_asm, 1,  0, 8
+poly_4bpp_g_asm_m poly_8bp_lgd1m0st1_asm, 1,  1, 8
+poly_4bpp_g_asm_m poly_8bp_lgd1m0st3_asm, 1,  3, 8
 
 #endif // HAVE_ARMV6
 

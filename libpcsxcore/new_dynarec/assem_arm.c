@@ -2102,15 +2102,152 @@ static void c2op_ncct_nf(psxCP2Regs *cp2, u32 opcode)
   cp2->CP2C.r[31] = 0;
 }
 
+static inline void c2op_run_color1_sf1_nf(psxCP2Regs *cp2, int lm,
+  int is_ncc, int is_ncd, int v, int o, int wb)
+{
+  const s16 *light = (const s16 *)&cp2->CP2C.r[8];
+  const s16 *color = (const s16 *)&cp2->CP2C.r[16];
+  const s16 *vec = (const s16 *)&cp2->CP2D.r[v * 2];
+  u_int rgb = cp2->CP2D.r[6];
+  u_int packed = rgb & 0xff000000u;
+  s32 ir[3], mac[3];
+  int row;
+
+  for (row = 0; row < 3; row++) {
+    const s16 *m = light + row * 3;
+    s64 s = (s64)(m[0] * vec[0]) + (s64)(m[1] * vec[1]) + (s64)(m[2] * vec[2]);
+    ir[row] = c2op_color_ir((s32)(s >> 12), lm);
+  }
+  for (row = 0; row < 3; row++) {
+    const s16 *m = color + row * 3;
+    s64 sum = ((s64)(s32)cp2->CP2C.r[13 + row] << 12)
+            + (s64)m[0] * ir[0] + (s64)m[1] * ir[1] + (s64)m[2] * ir[2];
+    s32 mv = (s32)(sum >> 12);
+    if (is_ncc || is_ncd) {
+      s32 c_ir = c2op_color_ir(mv, lm);
+      mv = ((s32)((rgb >> (row * 8)) & 255) * c_ir) << 4;
+      if (is_ncd) {
+        s32 fc = (s32)cp2->CP2C.r[21 + row];
+        s32 d_ir = c2op_color_ir((s32)((((s64)fc << 12) - mv) >> 12), 0);
+        mv = (s32)(((s64)cp2->CP2D.p[8].sw.l * d_ir + (s64)mv) >> 12);
+      } else {
+        mv >>= 12;
+      }
+    }
+    mac[row] = mv;
+    {
+      int b = mv >> 4;
+      b = b < 0 ? 0 : b > 255 ? 255 : b;
+      packed |= (u_int)b << (row * 8);
+    }
+  }
+  cp2->CP2D.r[20 + o] = packed;
+  if (wb) {
+    for (row = 0; row < 3; row++) {
+      cp2->CP2D.r[25 + row] = mac[row];
+      cp2->CP2D.p[9 + row].sw.l = c2op_color_ir(mac[row], lm);
+    }
+    cp2->CP2C.r[31] = 0;
+  }
+}
+
+static void c2op_ncs_sf1_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  cp2->CP2D.r[20] = cp2->CP2D.r[21];
+  cp2->CP2D.r[21] = cp2->CP2D.r[22];
+  c2op_run_color1_sf1_nf(cp2, (opcode >> 10) & 1, 0, 0, 0, 2, 1);
+}
+
+static void c2op_nct_sf1_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  int lm = (opcode >> 10) & 1;
+  c2op_run_color1_sf1_nf(cp2, lm, 0, 0, 0, 0, 0);
+  c2op_run_color1_sf1_nf(cp2, lm, 0, 0, 1, 1, 0);
+  c2op_run_color1_sf1_nf(cp2, lm, 0, 0, 2, 2, 1);
+}
+
+static void c2op_nccs_sf1_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  cp2->CP2D.r[20] = cp2->CP2D.r[21];
+  cp2->CP2D.r[21] = cp2->CP2D.r[22];
+  c2op_run_color1_sf1_nf(cp2, (opcode >> 10) & 1, 1, 0, 0, 2, 1);
+}
+
+static void c2op_ncds_sf1_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  cp2->CP2D.r[20] = cp2->CP2D.r[21];
+  cp2->CP2D.r[21] = cp2->CP2D.r[22];
+  c2op_run_color1_sf1_nf(cp2, (opcode >> 10) & 1, 0, 1, 0, 2, 1);
+}
+
+static void c2op_ncdt_sf1_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  int lm = (opcode >> 10) & 1;
+  c2op_run_color1_sf1_nf(cp2, lm, 0, 1, 0, 0, 0);
+  c2op_run_color1_sf1_nf(cp2, lm, 0, 1, 1, 1, 0);
+  c2op_run_color1_sf1_nf(cp2, lm, 0, 1, 2, 2, 1);
+}
+
+static void c2op_cc_cdp_sf1_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  const s16 *color = (const s16 *)&cp2->CP2C.r[16];
+  int lm = (opcode >> 10) & 1, is_cdp = (opcode & 0x3f) == GTEOP_CDP;
+  s32 ir0 = cp2->CP2D.p[8].sw.l;
+  s32 ir[3] = { cp2->CP2D.p[9].sw.l, cp2->CP2D.p[10].sw.l, cp2->CP2D.p[11].sw.l };
+  u_int rgb = cp2->CP2D.r[6];
+  u_int packed = rgb & 0xff000000u;
+  int row;
+
+  for (row = 0; row < 3; row++) {
+    const s16 *m = color + row * 3;
+    s64 sum = ((s64)(s32)cp2->CP2C.r[13 + row] << 12)
+            + (s64)m[0] * ir[0] + (s64)m[1] * ir[1] + (s64)m[2] * ir[2];
+    s32 c_ir = c2op_color_ir((s32)(sum >> 12), lm);
+    s32 mv = ((s32)((rgb >> (row * 8)) & 255) * c_ir) << 4;
+    int b;
+    if (is_cdp) {
+      s32 fc = (s32)cp2->CP2C.r[21 + row];
+      s32 d_ir = c2op_color_ir((s32)((((s64)fc << 12) - mv) >> 12), 0);
+      mv = (s32)(((s64)ir0 * d_ir + (s64)mv) >> 12);
+    } else {
+      mv >>= 12;
+    }
+    cp2->CP2D.r[25 + row] = mv;
+    cp2->CP2D.p[9 + row].sw.l = c2op_color_ir(mv, lm);
+    b = mv >> 4;
+    b = b < 0 ? 0 : b > 255 ? 255 : b;
+    packed |= (u_int)b << (row * 8);
+  }
+  cp2->CP2D.r[20] = cp2->CP2D.r[21];
+  cp2->CP2D.r[21] = cp2->CP2D.r[22];
+  cp2->CP2D.r[22] = packed;
+  cp2->CP2C.r[31] = 0;
+}
+
 static gte_handler *c2op_get_handler_nf(u32 source)
 {
   u32 op = source & 0x3f;
+  if (op == GTEOP_AVSZ3)
+    return gteAVSZ3_nf_arm;
   if (op == GTEOP_AVSZ4)
     return gteAVSZ4_nf_arm;
-  if (op == GTEOP_DPCT && (source & (1u << 19)) && !(source & (1u << 10)))
-    return gteDPCT_sf1lm0_nf_arm;
-  if (op == GTEOP_NCCT && (source & (1u << 19)))
-    return c2op_ncct_nf;
+  if (source & (1u << 19)) {
+    switch (op) {
+    case GTEOP_DPCT:
+      if (!(source & (1u << 10)))
+        return gteDPCT_sf1lm0_nf_arm;
+      break;
+    case GTEOP_NCCT: return c2op_ncct_nf;
+    case GTEOP_NCCS: return c2op_nccs_sf1_nf;
+    case GTEOP_NCT:  return c2op_nct_sf1_nf;
+    case GTEOP_NCS:  return c2op_ncs_sf1_nf;
+    case GTEOP_NCDT: return c2op_ncdt_sf1_nf;
+    case GTEOP_NCDS: return c2op_ncds_sf1_nf;
+    case GTEOP_CC:
+    case GTEOP_CDP:  return c2op_cc_cdp_sf1_nf;
+    default: break;
+    }
+  }
   return gteGetHandler_nf(source);
 }
 #endif

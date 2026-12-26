@@ -261,11 +261,26 @@ static inline void gpuTileSpanFn(le16_t *pDst, u16 data, u32 count)
 	le16_t ldata;
 
 	if (!CF_MASKCHECK && !CF_BLEND) {
-		if (CF_MASKSET)
-			ldata = u16_to_le16(data | 0x8000);
-		else
-			ldata = u16_to_le16(data);
-		do { *pDst++ = ldata; } while (--count);
+		u16 raw16 = CF_MASKSET ? (data | 0x8000) : data;
+		ldata = u16_to_le16(raw16);
+		if ((uintptr_t)pDst & 2) {
+			*pDst++ = ldata;
+			if (!--count) return;
+		}
+		u32 pair = (u32)LExRead(ldata) | ((u32)LExRead(ldata) << 16);
+		u32 *p32 = (u32 *)pDst;
+		while (count >= 4) {
+			p32[0] = pair;
+			p32[1] = pair;
+			p32 += 2;
+			count -= 4;
+		}
+		if (count >= 2) {
+			*p32++ = pair;
+			count -= 2;
+		}
+		if (count)
+			*(le16_t *)p32 = ldata;
 	} else if (CF_MASKCHECK && !CF_BLEND) {
 		if (CF_MASKSET)
 			ldata = u16_to_le16(data | 0x8000);
@@ -845,6 +860,10 @@ static void PolySpanMaybeAsm(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count
 	// d[0|1]        - dither off/on
 	// st[d|0|1|2|3] - semitransparency mode disabled/0/1/2/3
 	switch (CF) {
+	case 0x000:
+	case 0x001:
+	case 0x200:
+	case 0x201: poly_utx_l0d0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x002: poly_utx_l0d0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x00a: poly_utx_l0d0m0st1_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x01a: poly_utx_l0d0m0st3_asm(pDst, &gpu_unai.inn, count); break;
@@ -869,9 +888,13 @@ static void PolySpanMaybeAsm(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count
 	case 0x060: poly_16bp_l0d0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x081: poly_utx_g1d0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0a1: poly_4bp_lgd0m0std_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x0a3: poly_4bp_lgd0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0ab: poly_4bp_lgd0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x0bb: poly_4bp_lgd0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0c1: poly_8bp_lgd0m0std_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x0c3: poly_8bp_lgd0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0cb: poly_8bp_lgd0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x0db: poly_8bp_lgd0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x221: poly_4bp_l1d1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x223: poly_4bp_l1d1m0st0_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x22b: poly_4bp_l1d1m0st1_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
@@ -882,8 +905,13 @@ static void PolySpanMaybeAsm(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count
 	case 0x25b: poly_8bp_l1d1m0st3_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x281: poly_utx_g1d1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x2a1: poly_4bp_lgd1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x2a3: poly_4bp_lgd1m0st0_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x2ab: poly_4bp_lgd1m0st1_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x2bb: poly_4bp_lgd1m0st3_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x2c1: poly_8bp_lgd1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x2c3: poly_8bp_lgd1m0st0_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x2cb: poly_8bp_lgd1m0st1_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x2db: poly_8bp_lgd1m0st3_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x381: poly_utx_g1d1m1std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 #endif
 	default:   gpuPolySpanFn<CF>(gpu_unai, pDst, count, y);
@@ -917,7 +945,7 @@ typedef void (*PP)(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count, s32 y);
 #define TA6(cf) TI(cf)
 #endif
 #define TIBLOCK(ub) \
-	TI((ub)|0x00), TI((ub)|0x01), TA6((ub)|0x02),TI((ub)|0x03), TI((ub)|0x04), TI((ub)|0x05), TI((ub)|0x06), TI((ub)|0x07), \
+	TA((ub)|0x00), TA((ub)|0x01), TA6((ub)|0x02),TI((ub)|0x03), TI((ub)|0x04), TI((ub)|0x05), TI((ub)|0x06), TI((ub)|0x07), \
 	TN,            TN,            TA((ub)|0x0a), TI((ub)|0x0b), TN,            TN,            TI((ub)|0x0e), TI((ub)|0x0f), \
 	TN,            TN,            TA6((ub)|0x12),TI((ub)|0x13), TN,            TN,            TI((ub)|0x16), TI((ub)|0x17), \
 	TN,            TN,            TA((ub)|0x1a), TI((ub)|0x1b), TN,            TN,            TI((ub)|0x1e), TI((ub)|0x1f), \
@@ -937,14 +965,14 @@ typedef void (*PP)(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count, s32 y);
 	TN,            TN,            TN,            TI((ub)|0x8b), TN,            TN,            TN,            TI((ub)|0x8f), \
 	TN,            TN,            TN,            TI((ub)|0x93), TN,            TN,            TN,            TI((ub)|0x97), \
 	TN,            TN,            TN,            TI((ub)|0x9b), TN,            TN,            TN,            TI((ub)|0x9f), \
-	TN,            TA6((ub)|0xa1),TN,            TI((ub)|0xa3), TN,            TI((ub)|0xa5), TN,            TI((ub)|0xa7), \
+	TN,            TA6((ub)|0xa1),TN,            TA6((ub)|0xa3),TN,            TI((ub)|0xa5), TN,            TI((ub)|0xa7), \
 	TN,            TN,            TN,            TA6((ub)|0xab),TN,            TN,            TN,            TI((ub)|0xaf), \
 	TN,            TN,            TN,            TI((ub)|0xb3), TN,            TN,            TN,            TI((ub)|0xb7), \
-	TN,            TN,            TN,            TI((ub)|0xbb), TN,            TN,            TN,            TI((ub)|0xbf), \
-	TN,            TA6((ub)|0xc1),TN,            TI((ub)|0xc3), TN,            TI((ub)|0xc5), TN,            TI((ub)|0xc7), \
+	TN,            TN,            TN,            TA6((ub)|0xbb),TN,            TN,            TN,            TI((ub)|0xbf), \
+	TN,            TA6((ub)|0xc1),TN,            TA6((ub)|0xc3),TN,            TI((ub)|0xc5), TN,            TI((ub)|0xc7), \
 	TN,            TN,            TN,            TA6((ub)|0xcb),TN,            TN,            TN,            TI((ub)|0xcf), \
 	TN,            TN,            TN,            TI((ub)|0xd3), TN,            TN,            TN,            TI((ub)|0xd7), \
-	TN,            TN,            TN,            TI((ub)|0xdb), TN,            TN,            TN,            TI((ub)|0xdf), \
+	TN,            TN,            TN,            TA6((ub)|0xdb),TN,            TN,            TN,            TI((ub)|0xdf), \
 	TN,            TI((ub)|0xe1), TN,            TI((ub)|0xe3), TN,            TI((ub)|0xe5), TN,            TI((ub)|0xe7), \
 	TN,            TN,            TN,            TI((ub)|0xeb), TN,            TN,            TN,            TI((ub)|0xef), \
 	TN,            TN,            TN,            TI((ub)|0xf3), TN,            TN,            TN,            TI((ub)|0xf7), \
