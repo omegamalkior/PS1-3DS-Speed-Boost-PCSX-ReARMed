@@ -243,7 +243,8 @@ GPU_INLINE void polyEdgeInit(PolyEdge &e, const PolyVtx &p, const PolyVtx &q, s3
 //  Draws the triangle tri[0..2], interpolating the attributes of TYPE.
 ///////////////////////////////////////////////////////////////////////////////
 template<int TYPE>
-static void polyDrawTriangle(const PolyVertex *tri, const PP gpuPolySpanDriver)
+static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
+	u32 is_quad = 0, const le16_t *cba = NULL, bool *clut_lit = NULL)
 {
 	const int texturing = TYPE & POLYATTR_TEXTURE;
 	const int gouraud   = TYPE & POLYATTR_GOURAUD;
@@ -323,6 +324,20 @@ static void polyDrawTriangle(const PolyVertex *tri, const PP gpuPolySpanDriver)
 	s32 y_end = Min2(vq.y > va.y ? vq.y : va.y, ymax);
 	if (y >= y_end)
 		return;
+
+#ifdef POLY_LIT_CLUT
+	if (TYPE == POLYTYPE_FT && cba && clut_lit) {
+		gpu_unai.inn.CBA = (le16_t *)cba;
+		s32 area2 = abs(area);
+		if ((area2 << is_quad) >= (s32)POLY_LIT_CLUT_AREA2(16)) {
+			s32 x_clip_min = Max2<s32>(a->x + x_off, xmin);
+			s32 x_clip_max = Min2<s32>(c->x + x_off, xmax);
+			s32 box_area2  = (x_clip_max - x_clip_min) * (y_end - y) * 2;
+			gpuPolySpanDriver = PolyLitClut(gpuPolySpanDriver,
+				Min2(area2, box_area2) << is_quad, cba, *clut_lit);
+		}
+	}
+#endif
 
 	// is 'm', the vertex not on the long edge, to the left of it?
 	bool shorts_left = (l1->x - l0->x) * (m->y - l0->y) -
@@ -451,9 +466,21 @@ void gpuDrawPolyFT(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_qua
 	PolyVertex vbuf[4];
 	polyInitVertexBuffer(vbuf, packet, ptype, is_quad);
 
-	polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver);
-	if (is_quad)
-		polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver);
+#ifdef POLY_LIT_CLUT
+	if (ptype == POLYTYPE_FT) {
+		le16_t * const cba = gpu_unai.inn.CBA;
+		bool clut_lit = false;
+		polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver, is_quad, cba, &clut_lit);
+		if (is_quad)
+			polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver, is_quad, cba, &clut_lit);
+		gpu_unai.inn.CBA = cba;
+	} else
+#endif
+	{
+		polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver);
+		if (is_quad)
+			polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver);
+	}
 }
 
 /*----------------------------------------------------------------------
