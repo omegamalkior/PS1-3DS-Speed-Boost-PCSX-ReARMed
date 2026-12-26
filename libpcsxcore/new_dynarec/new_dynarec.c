@@ -187,6 +187,9 @@ enum stub_type {
   ALIGNMENT_STUB = 16,
   GRPFAIL_STUB = 17,
   LOADWU_STUB = 18,
+  STOREB_SMC_STUB = 19,
+  STOREH_SMC_STUB = 20,
+  STOREW_SMC_STUB = 21,
 };
 
 // regmap_pre[i]    - regs before [i] insn starts; dirty things here that
@@ -3307,12 +3310,15 @@ static int scratchpad_fastpath_ok(void)
 #endif
 }
 
+static int last_fastpath_is_spad;
+
 static void *emit_fastpath_cmp_jump(struct compile_state *st, int i,
   const struct regstat *i_regs, int addr, int *offset_reg,
   int *addr_reg_override, int ccadj_)
 {
   void *jaddr = NULL;
   int type = 0;
+  last_fastpath_is_spad = 0;
   int mr = dops[i].rs1;
   assert(addr >= 0);
   *offset_reg = -1;
@@ -3378,6 +3384,9 @@ static void *emit_fastpath_cmp_jump(struct compile_state *st, int i,
       type=0;
     }
   }
+
+  if (type == MTYPE_1F80 && jaddr != NULL)
+    last_fastpath_is_spad = 1;
 
   if (type == 0) // need ram check
   {
@@ -3642,7 +3651,8 @@ static u_int resolve_const_io(int i, const struct regstat *i_regs, int *is_const
   // take non-ram/scratchpad likely_addr only, else keep the usual path
   if (is_ram_addr(addr))
     return ~0;
-  if (psxRegs.ptrs.psxH == (void *)0x1f800000 && (addr >> 10) == (0x1f800000u >> 10))
+  if ((psxRegs.ptrs.psxH == (void *)0x1f800000 || scratchpad_fastpath_ok())
+      && (addr >> 10) == (0x1f800000u >> 10))
     return ~0;
   assem_debug("; likely addr: %08x\n", addr);
   *likely_addr = addr;
@@ -4284,8 +4294,11 @@ static void store_assemble(struct compile_state *st, int i,
       do_store_smc_check(st, i, i_regs, reglist, addr_hr);
     return;
   }
-  if (jaddr)
-    add_stub_r(type, jaddr, out, i, addr_hr, i_regs, ccadj_, reglist);
+  int skip_hot_smc = (!c && !inline_slow_io && jaddr != NULL && last_fastpath_is_spad);
+  if (jaddr) {
+    enum stub_type stype = skip_hot_smc ? (STOREB_SMC_STUB + (type - STOREB_STUB)) : type;
+    add_stub_r(stype, jaddr, out, i, addr_hr, i_regs, ccadj_, reglist);
+  }
   else if (inline_slow_io)
     do_write_slow(st, i, i_regs, type, NULL, addr_hr, ccadj_, reglist, 1);
 
@@ -4295,7 +4308,7 @@ static void store_assemble(struct compile_state *st, int i,
       // the written data), relies on inline_writestub() preserving addr_hr
       inline_writestub(type, i, saddr_const, i_regs->regmap, dops[i].rs2, ccadj_, reglist);
     }
-    if (!c || is_ram_addr(saddr_const))
+    if (!skip_hot_smc && (!c || is_ram_addr(saddr_const)))
       do_store_smc_check(st, i, i_regs, reglist, addr_hr);
   }
   // basic current block modification detection...
@@ -4930,9 +4943,10 @@ static void c2ls_assemble(struct compile_state *st, int i,
   }
   if (fastio_reg_override == HOST_TEMPREG || offset_reg == HOST_TEMPREG)
     host_tempreg_release();
+  int swc2_skip_smc = (dops[i].opcode == 0x3a && !c && jaddr2 != NULL && last_fastpath_is_spad);
   if(jaddr2)
-    add_stub_r(type,jaddr2,out,i,ar,i_regs,ccadj_,reglist);
-  if (dops[i].opcode == 0x3a && (!c || is_ram_addr(addr_const))) // SWC2
+    add_stub_r(swc2_skip_smc ? STOREW_SMC_STUB : type, jaddr2, out, i, ar, i_regs, ccadj_, reglist);
+  if (dops[i].opcode == 0x3a && !swc2_skip_smc && (!c || is_ram_addr(addr_const))) // SWC2
     do_store_smc_check(st, i, i_regs, reglist, ar);
   if (dops[i].opcode == 0x32) { // LWC2
     host_tempreg_acquire();
@@ -5018,6 +5032,23 @@ static void do_writestub(struct compile_state *st, int n)
   assem_debug("do_writestub %x\n", st->start + i*4);
   set_jump_target(stubs[n].addr, out);
   do_write_slow(st, i, i_regs, stubs[n].type, stubs[n].retaddr, rs, adj, reglist, 0);
+}
+
+static void do_writestub_smc(struct compile_state *st, int n)
+{
+  int i = stubs[n].a;
+  int rs = stubs[n].b;
+  struct regstat *i_regs = (struct regstat *)stubs[n].c;
+  int adj = stubs[n].d;
+  u_int reglist = stubs[n].e;
+  enum stub_type type = STOREB_STUB + (stubs[n].type - STOREB_SMC_STUB);
+  literal_pool(256);
+  assem_debug("do_writestub_smc %x\n", st->start + i*4);
+  set_jump_target(stubs[n].addr, out);
+  do_write_slow(st, i, i_regs, type, NULL, rs, adj, reglist, 0);
+  do_store_smc_check(st, i, i_regs, reglist, rs);
+  emit_jmp(stubs[n].retaddr);
+  literal_pool(0);
 }
 
 // merged swl+swr: call the swl and swr handlers in the original order
@@ -11027,6 +11058,11 @@ restart:
       case STOREH_STUB:
       case STOREW_STUB:
         do_writestub(&st, i);
+        break;
+      case STOREB_SMC_STUB:
+      case STOREH_SMC_STUB:
+      case STOREW_SMC_STUB:
+        do_writestub_smc(&st, i);
         break;
       case CC_STUB:
         do_ccstub(&st, i);

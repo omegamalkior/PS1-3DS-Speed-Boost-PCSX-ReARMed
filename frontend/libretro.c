@@ -496,15 +496,15 @@ out:
 #ifdef _3DS
 static u32 mapped_addrs[8];
 static u32 mapped_ram, mapped_ram_src;
+static u32 mapped_spad, mapped_spad_src;
 static void *vram_mem;
 
 // http://3dbrew.org/wiki/Memory_layout#ARM11_User-land_memory_regions
-static void *pl_3ds_mmap(unsigned long addr, size_t size,
+static void *pl_3ds_mmap(unsigned long req_addr, size_t size,
     enum psxMapTag tag, int *can_retry_addr)
 {
    void *ret = MAP_FAILED;
    *can_retry_addr = 0;
-   (void)addr;
 
    if (tag == MAP_TAG_VRAM && vram_mem)
       return vram_mem;
@@ -566,6 +566,19 @@ static void *pl_3ds_mmap(unsigned long addr, size_t size,
             ret = (void *)mapped_ram;
          }
       }
+      // Map PS1 scratchpad/HW regs (0x1f800000) to 0x13800000 so both psxH (0x4e<<22)
+      // and (0x1f800000 - psxH) (0x0c<<24) fit in a single ARMv6 8-bit immediate,
+      // unlocking inline scratchpad_fastpath_ok() and 1-insn grouped grp_spad_ok().
+      else if (req_addr == 0x1f800000 && !mapped_spad) {
+         u32 target = 0x13800000;
+         if ((r = svcControlMemory(&mapped_spad, target, mapped_addrs[i], size, MEMOP_MAP, MEMPERM_READWRITE)) < 0)
+            LogErr("could not map spad %08x -> %08x: %d\n", mapped_addrs[i], target, r);
+         else {
+            mapped_spad_src = mapped_addrs[i];
+            mapped_spad = target;
+            ret = (void *)mapped_spad;
+         }
+      }
       memset(ret, 0, size);
       return ret;
    }
@@ -593,6 +606,11 @@ static void pl_3ds_munmap(void *ptr, size_t size, enum psxMapTag tag)
          svcControlMemory(&tmp, mapped_ram, mapped_ram_src, size, MEMOP_UNMAP, 0);
          ptr = (void *)mapped_ram_src;
          mapped_ram = mapped_ram_src = 0;
+      }
+      if (ptr == (void *)mapped_spad) {
+         svcControlMemory(&tmp, mapped_spad, mapped_spad_src, size, MEMOP_UNMAP, 0);
+         ptr = (void *)mapped_spad_src;
+         mapped_spad = mapped_spad_src = 0;
       }
       for (i = 0; i < sizeof(mapped_addrs) / sizeof(mapped_addrs[0]); i++) {
          if (ptr == (void *)mapped_addrs[i]) {
