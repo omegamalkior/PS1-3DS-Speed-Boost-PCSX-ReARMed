@@ -6679,6 +6679,314 @@ static void rjump_assemble(struct compile_state *st, int i, const struct regstat
   #endif
 }
 
+
+struct idle_loop {
+  int iter;
+  int nchk;
+  u_char chk_reg[4];
+  short chk_ofs[4];
+};
+
+static int idle_loop_check(struct compile_state *st, int i, struct idle_loop *il)
+{
+  u_int ba = cinfo[i].ba;
+  int t = (ba - st->start) >> 2, j, k;
+  uint64_t wr = 0, wr_all = 0, cst = 1;
+  u_int cval[32];
+
+  if (HACK_ENABLED(NDHACK_NO_COMPAT_HACKS) || !internal_branch(st, ba)
+      || t > i || i - t > 24 || dops[t].is_ds || dops[i+1].is_jump)
+    return 0;
+  cval[0] = 0;
+  for (j = t; j <= i + 1; j++)
+    wr_all |= (1ull << dops[j].rt1) | (1ull << dops[j].rt2);
+  wr_all &= ~1ull;
+  il->iter = -cinfo[t].ccadj;
+  il->nchk = 0;
+  for (j = t; j <= i + 1; j++) {
+    const struct decoded_insn *d = &dops[j];
+    uint64_t rd = (1ull << d->rs1) | (1ull << d->rs2);
+    if ((rd & wr_all & ~wr) & ~1ull)
+      return 0;
+    switch (d->itype) {
+    case NOP:
+      break;
+    case ALU: case SHIFT: case SHIFTIMM:
+      cst &= ~(1ull << d->rt1);
+      break;
+    case IMM16:
+      if (d->opcode == 0x0f)
+        cst |= 1ull << d->rt1, cval[d->rt1] = cinfo[j].imm << 16;
+      else if ((d->opcode == 0x09 || d->opcode == 0x0d) && ((cst >> d->rs1) & 1)) {
+        u_int v = cval[d->rs1];
+        v = d->opcode == 0x09 ? v + cinfo[j].imm : (v | (cinfo[j].imm & 0xffff));
+        cst |= 1ull << d->rt1, cval[d->rt1] = v;
+      }
+      else
+        cst &= ~(1ull << d->rt1);
+      break;
+    case LOAD:
+      if ((cst >> d->rs1) & 1) {
+        u_int a = cval[d->rs1] + cinfo[j].imm;
+        if (!is_ram_addr(a) && (a & 0x1ffffff8) != 0x1f801070)
+          return 0;
+      }
+      else if (!((wr_all >> d->rs1) & 1)) {
+        for (k = j; k <= i + 1; k++)
+          if (dops[k].rt1 == d->rs1 || dops[k].rt2 == d->rs1)
+            return 0;
+        for (k = 0; k < il->nchk; k++)
+          if (il->chk_reg[k] == d->rs1 && il->chk_ofs[k] == cinfo[j].imm)
+            break;
+        if (k == il->nchk) {
+          if (k == 3)
+            return 0;
+          il->chk_reg[k] = d->rs1;
+          il->chk_ofs[k] = cinfo[j].imm;
+          il->nchk++;
+        }
+      }
+      else
+        return 0;
+      cst &= ~(1ull << d->rt1);
+      break;
+    case CJUMP: case SJUMP:
+      if (j == i + 1 || d->rt1 == 31)
+        return 0;
+      if (j < i && cinfo[j].ba <= st->start + (i + 1) * 4 && cinfo[j].ba >= ba)
+        return 0;
+      il->iter += cinfo[j].ccadj + CLOCK_ADJUST(2);
+      break;
+    default:
+      return 0;
+    }
+    wr |= (1ull << d->rt1) | (1ull << d->rt2);
+  }
+  return il->iter > 0;
+}
+
+static void idle_loop_assemble(int i, const struct idle_loop *il, int adj, int cc)
+{
+  void *lc_seen = (u_char *)dynarec_local + LO_unused2;
+  int tmp = get_reg_temp(branch_regs[i].regmap);
+  void *t_exit[6], *loop;
+  int j, n, step;
+  for (j = 0; j < il->nchk; j++)
+    if (get_reg(branch_regs[i].regmap, il->chk_reg[j]) < 0)
+      return;
+  if (tmp < 0)
+    return;
+  assem_debug("; idle skip, %d cycles\n", il->iter);
+  host_tempreg_acquire();
+  emit_readword(&last_count, tmp);
+  emit_readword(lc_seen, HOST_TEMPREG);
+  emit_writeword(tmp, lc_seen);
+  emit_cmp(tmp, HOST_TEMPREG);
+  t_exit[il->nchk] = out;
+  emit_jne(0);
+  for (j = 0; j < il->nchk; j++) {
+    int base = get_reg(branch_regs[i].regmap, il->chk_reg[j]);
+    emit_addimm(base, il->chk_ofs[j], tmp);
+    emit_andimm(tmp, 0x1fffffff, tmp);
+    emit_cmpimm(tmp, 0x800000);
+    t_exit[j] = out;
+    emit_jc(0);
+  }
+  for (n = 64; n >= 1; n /= 8) {
+    step = n * il->iter;
+    if (step + adj >= 65536)
+      continue;
+    loop = out;
+    emit_cmpimm(cc, -(step + adj));
+    void *t_next = out;
+    emit_jge(0);
+    emit_addimm(cc, step, cc);
+    emit_jmp(loop);
+    set_jump_target(t_next, out);
+  }
+  for (j = 0; j <= il->nchk; j++)
+    set_jump_target(t_exit[j], out);
+  host_tempreg_release();
+}
+
+static const u32 vsync1_code[][2] = {
+  { 0x00, 0x3c020000 }, { 0x04, 0x8c420000 }, { 0x08, 0x3c050000 }, { 0x0c, 0x8ca50000 },
+  { 0x10, 0x27bdffd8 }, { 0x14, 0xafbf0020 }, { 0x18, 0xafb1001c }, { 0x1c, 0xafb00018 },
+  { 0x20, 0x8c500000 }, { 0x24, 0x8ca20000 }, { 0x28, 0x00000000 }, { 0x2c, 0xafa20010 },
+  { 0x30, 0x8fa30010 }, { 0x34, 0x8ca20000 }, { 0x38, 0x00000000 }, { 0x3c, 0x1462fff9 },
+  { 0x40, 0x00000000 }, { 0x44, 0x8fa20010 }, { 0x48, 0x3c030000 }, { 0x4c, 0x8c630000 },
+  { 0x50, 0x00000000 }, { 0x54, 0x00431023 }, { 0x58, 0x04810005 }, { 0x5c, 0x3051ffff },
+  { 0x70, 0x24020001 }, { 0x74, 0x1082003a }, { 0x78, 0x00000000 }, { 0x160, 0x02201021 },
+  { 0x164, 0x8fbf0020 }, { 0x168, 0x8fb1001c }, { 0x16c, 0x8fb00018 }, { 0x170, 0x03e00008 },
+  { 0x174, 0x27bd0028 },
+};
+static u32 vsync1_rcnt_ptr;
+
+static int vsync1_loop_check(struct compile_state *st, int i)
+{
+  u32 ba = cinfo[i].ba, f, w, j;
+  const u32 *m = (const u32 *)psxRegs.ptrs.psxM;
+  if (HACK_ENABLED(NDHACK_NO_COMPAT_HACKS) || ba + 12 != st->start + i*4
+      || !is_ram_addr(ba) || (ba & 0x1fffff) > 0x200000 - 20)
+    return 0;
+  m += (ba & 0x1fffff) >> 2;
+  if ((m[0] >> 26) != 3 || m[1] != 0x24040001 || (m[2] & 0xffe007ff) != 0x0040002a
+      || m[3] != (0x1400fffc | (((m[2] >> 11) & 31) << 21)) || m[4] != 0)
+    return 0;
+  f = (ba & 0xf0000000) | ((m[0] & 0x3ffffff) << 2);
+  if (!is_ram_addr(f) || (f & 0x1fffff) > 0x200000 - 0x178)
+    return 0;
+  m = (const u32 *)psxRegs.ptrs.psxM + ((f & 0x1fffff) >> 2);
+  for (j = 0; j < ARRAY_SIZE(vsync1_code); j++) {
+    w = m[vsync1_code[j][0] / 4];
+    if (((w >> 26) == 0x0f || (w >> 26) == 0x23) && !(vsync1_code[j][1] & 0xffff))
+      w &= 0xffff0000;
+    if (w != vsync1_code[j][1])
+      return 0;
+  }
+  vsync1_rcnt_ptr = (m[2] << 16) + (s16)m[3];
+  return 1;
+}
+
+static u32 vsync1_hcnt(u32 c)
+{
+  return ((uint64_t)(c - rcnts[1].cycleStart) * 0x1e6cde) >> 32;
+}
+
+static int ndrc_vsync1_skip(int cc)
+{
+  static u32 x1, d1, lc1;
+  u32 x = last_count + cc, d = x - x1, a = vsync1_rcnt_ptr, v;
+  int k, ke;
+  x1 = x;
+  if (last_count != lc1) {
+    lc1 = last_count;
+    d1 = 0;
+    return cc;
+  }
+  if (d != d1 || d - 1 >= 4096 || (rcnts[1].mode & 0x101) != 0x100 || !is_ram_addr(a)
+      || (psxMu32(a) & 0x1fffffff) != 0x1f801110) {
+    d1 = d;
+    return cc;
+  }
+  v = vsync1_hcnt(x);
+  if (vsync1_hcnt(x - d) != v)
+    return cc;
+  k = (rcnts[1].rate - (x - rcnts[1].cycleStart) % rcnts[1].rate) / d - 1;
+  ke = -cc / (int)d - 2;
+  if (ke < k)
+    k = ke;
+  for (; k > 0; k--)
+    if (vsync1_hcnt(x + (k + 1) * d) == v)
+      break;
+  if (k <= 0)
+    return cc;
+  x1 += k * d;
+  return cc + k * d;
+}
+
+static void vsync1_loop_assemble(int i, int cc)
+{
+  u_int reglist = get_host_reglist(branch_regs[i].regmap);
+  save_regs(reglist);
+  emit_mov(cc, 0);
+  emit_far_call(ndrc_vsync1_skip);
+  emit_mov(0, cc);
+  restore_regs(reglist);
+}
+
+static const u32 vpoll_code[][2] = {
+  { 0x00, 0x3c020000 }, { 0x04, 0x8c420000 }, { 0x08, 0x3c030000 }, { 0x0c, 0x8c630000 },
+  { 0x10, 0x27bdffe0 }, { 0x14, 0xafbf0018 }, { 0x18, 0xafb10014 }, { 0x1c, 0xafb00010 },
+  { 0x20, 0x8c500000 }, { 0x24, 0x8c620000 }, { 0x28, 0x3c030000 }, { 0x2c, 0x8c630000 },
+  { 0x30, 0x00000000 }, { 0x34, 0x00431023 }, { 0x38, 0x04810005 }, { 0x3c, 0x3051ffff },
+  { 0x40, 0x3c020000 }, { 0x44, 0x8c420000 }, { 0x4c, 0x00000000 },
+  { 0x130, 0x8fbf0018 }, { 0x134, 0x8fb10014 }, { 0x138, 0x8fb00010 }, { 0x13c, 0x27bd0020 },
+  { 0x140, 0x03e00008 }, { 0x144, 0x00000000 },
+};
+
+static int vpoll_loop_check(struct compile_state *st, int i)
+{
+  u32 pc = st->start + i*4, ba = cinfo[i].ba, f, w, y, j;
+  const u32 *m;
+  if (HACK_ENABLED(NDHACK_NO_COMPAT_HACKS) || dops[i].opcode != 0x04
+      || dops[i].rs2 != 0 || ba + 20 != pc || !is_ram_addr(ba)
+      || (ba & 0x1fffff) > 0x200000 - 28 || st->source[i+1] != 0)
+    return 0;
+  m = (const u32 *)psxRegs.ptrs.psxM + ((ba & 0x1fffff) >> 2);
+  y = (m[2] >> 16) & 31;
+  if ((m[0] >> 26) != 3 || m[1] != 0x2404ffff || (m[2] & 0xffe00000) != 0x8f800000
+      || !y || y == 2 || y == 28 || dops[i].rs1 != y || m[3] != 0
+      || m[4] != ((y << 21) | (2 << 16) | (y << 11) | 0x2a)
+      || m[5] != (0x1000fffa | (y << 21)) || m[6] != 0)
+    return 0;
+  f = (ba & 0xf0000000) | ((m[0] & 0x3ffffff) << 2);
+  if (!is_ram_addr(f) || (f & 0x1fffff) > 0x200000 - 0x148)
+    return 0;
+  m = (const u32 *)psxRegs.ptrs.psxM + ((f & 0x1fffff) >> 2);
+  for (j = 0; j < ARRAY_SIZE(vpoll_code); j++) {
+    w = m[vpoll_code[j][0] / 4];
+    if (((w >> 26) == 0x0f || (w >> 26) == 0x23) && !(vpoll_code[j][1] & 0xffff))
+      w &= 0xffff0000;
+    if (w != vpoll_code[j][1])
+      return 0;
+  }
+  if (m[0x48/4] != (0x08000000 | (((f + 0x130) >> 2) & 0x3ffffff)))
+    return 0;
+  return 1;
+}
+
+static int ndrc_vpoll_skip(int cc)
+{
+  static u32 x1, d1, lc1;
+  u32 x = last_count + cc, d = x - x1;
+  int k;
+  x1 = x;
+  if (last_count != lc1 || d != d1 || d - 1 >= 4096) {
+    lc1 = last_count;
+    d1 = d;
+    return cc;
+  }
+  k = (-cc - 1) / (int)d;
+  if (cc >= 0 || k <= 0)
+    return cc;
+  x1 += k * d;
+  return cc + k * d;
+}
+
+static void vpoll_loop_assemble(int i, int cc)
+{
+  u_int reglist = get_host_reglist(branch_regs[i].regmap);
+  save_regs(reglist);
+  emit_mov(cc, 0);
+  emit_far_call(ndrc_vpoll_skip);
+  emit_mov(0, cc);
+  restore_regs(reglist);
+}
+
+static int ndrc_vwait_skip(int cc, u_int ofs)
+{
+  static u32 x1, d1, lc1;
+  u32 x = last_count + cc, d = x - x1;
+  u32 o = (psxRegs.GPR.n.sp & ~0x00e00000) - 0x80000000u + ofs;
+  s32 v, k;
+  x1 = x;
+  if (last_count != lc1 || d != d1 || d - 1 >= 256 || o > RAM_SIZE - 4) {
+    lc1 = last_count;
+    d1 = d;
+    return cc;
+  }
+  v = *(s32 *)((u8 *)psxRegs.ptrs.psxM + o);
+  k = (-cc - 1) / (s32)d;
+  if (k > v)
+    k = v;
+  if (cc >= 0 || k <= 0)
+    return cc;
+  *(s32 *)((u8 *)psxRegs.ptrs.psxM + o) = v - k;
+  x1 += k * d;
+  return cc + k * d;
+}
+
 static void vsync_hack_assemble(int i, int ld_ofs, int cc)
 {
   signed char regmap[HOST_REGS];
@@ -6697,7 +7005,13 @@ static void vsync_hack_assemble(int i, int ld_ofs, int cc)
     regmap[ro] = ROREG;
   tmp = get_reg_temp(regmap);
   if (sp < 0 || (ram_offset && ro < 0) || tmp < 0) {
-    drc_unhandled("vsync hack r %d %d %d\n", sp, ro, tmp);
+    u_int reglist = get_host_reglist(branch_regs[i].regmap);
+    save_regs(reglist);
+    emit_mov(cc, 0);
+    emit_movimm(ld_ofs, 1);
+    emit_far_call(ndrc_vwait_skip);
+    emit_mov(0, cc);
+    restore_regs(reglist);
     return;
   }
   assem_debug("; vsync hack\n");
@@ -6756,6 +7070,11 @@ static void cjump_assemble(struct compile_state *st, int i, const struct regstat
   if(i==(cinfo[i].ba-st->start)>>2) assem_debug("idle loop\n");
   if(!match) invert=1;
   if (vsync_hack && (vsync_hack >> 16) == i) invert=1;
+  struct idle_loop il;
+  int idle = idle_loop_check(st, i, &il);
+  int vsync1 = !idle && dops[i].ooo && vsync1_loop_check(st, i);
+  int vpoll = !idle && !vsync1 && dops[i].ooo && vpoll_loop_check(st, i);
+  if ((idle || vsync1 || vpoll) && dops[i].ooo) invert = 1;
   #ifdef CORTEX_A8_BRANCH_PREDICTION_HACK
   if(i>(cinfo[i].ba-st->start)>>2) invert=1;
   #endif
@@ -6892,6 +7211,12 @@ static void cjump_assemble(struct compile_state *st, int i, const struct regstat
         if(taken) set_jump_target(taken, out);
         if (vsync_hack && (vsync_hack >> 16) == i)
           vsync_hack_assemble(i, vsync_hack & 0xffff, cc);
+        if (idle)
+          idle_loop_assemble(i, &il, 0, cc);
+        if (vsync1)
+          vsync1_loop_assemble(i, cc);
+        if (vpoll)
+          vpoll_loop_assemble(i, cc);
         #ifdef CORTEX_A8_BRANCH_PREDICTION_HACK
         if (match && (!internal || !dops[(cinfo[i].ba-st->start)>>2].is_ds)) {
           if(adj) {
@@ -6990,6 +7315,8 @@ static void cjump_assemble(struct compile_state *st, int i, const struct regstat
       do_cc(st,i,i_regmap,&adj,cinfo[i].ba,TAKEN,0);
       assem_debug("cycle count (adj)\n");
       if(adj) emit_addimm(cc, cinfo[i].ccadj + CLOCK_ADJUST(2) - adj, cc);
+      if (idle)
+        idle_loop_assemble(i, &il, adj, cc);
       load_regs_bt(st,branch_regs[i].regmap,branch_regs[i].dirty,cinfo[i].ba);
       if(internal)
         assem_debug("branch: internal\n");
@@ -7051,6 +7378,9 @@ static void sjump_assemble(struct compile_state *st, int i, const struct regstat
   int internal=internal_branch(st,cinfo[i].ba);
   if(i==(cinfo[i].ba-st->start)>>2) assem_debug("idle loop\n");
   if(!match) invert=1;
+  struct idle_loop sil;
+  int sidle = idle_loop_check(st, i, &sil);
+  if (sidle && dops[i].ooo) invert = 1;
   #ifdef CORTEX_A8_BRANCH_PREDICTION_HACK
   if(i>(cinfo[i].ba-st->start)>>2) invert=1;
   #endif
@@ -7180,6 +7510,8 @@ static void sjump_assemble(struct compile_state *st, int i, const struct regstat
         }else
         #endif
         {
+          if (sidle)
+            idle_loop_assemble(i, &sil, 0, cc);
           if(adj) emit_addimm(cc,-adj,cc);
           store_regs_bt(st,branch_regs[i].regmap,branch_regs[i].dirty,cinfo[i].ba);
           load_regs_bt(st,branch_regs[i].regmap,branch_regs[i].dirty,cinfo[i].ba);
@@ -7257,6 +7589,8 @@ static void sjump_assemble(struct compile_state *st, int i, const struct regstat
       do_cc(st,i,i_regmap,&adj,cinfo[i].ba,TAKEN,0);
       assem_debug("cycle count (adj)\n");
       if(adj) emit_addimm(cc, cinfo[i].ccadj + CLOCK_ADJUST(2) - adj, cc);
+      if (sidle)
+        idle_loop_assemble(i, &sil, adj, cc);
       load_regs_bt(st,branch_regs[i].regmap,branch_regs[i].dirty,cinfo[i].ba);
       if(internal)
         assem_debug("branch: internal\n");
