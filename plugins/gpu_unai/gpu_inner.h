@@ -403,6 +403,36 @@ static noinline void gpuSpriteDriverFn(le16_t *pPixel, u32 count, const u8 *pTxt
 		u0_mask <<= 1;
 	}
 
+	if (CF_TEXTMODE==1 && !CF_LIGHT && !CF_BLEND && !CF_MASKCHECK && (u0_mask & 1)) {
+		const u32 msb = CF_MASKSET ? 0x8000 : 0;
+		for (; y0 < y1; ++y0, pPixel += FRAME_WIDTH, ++v0) {
+			if (y0 & li) continue;
+			const u8 *pTxt = pTxt_base + ((v0 & v0_mask) * 2048);
+			le16_t *pDst = pPixel;
+			u32 u0 = u0_, n = count, c;
+			if (u0 & 1) {
+				c = le16_to_u16(CBA_[(pTxt[(u0 & u0_mask) >> 1] >> 4) & 0xf]);
+				if (c) *pDst = u16_to_le16(c | msb);
+				if (!--n) continue;
+				pDst++; u0++;
+			}
+			const u32 u_end = u0 + (n & ~1u);
+			while (u0 != u_end) {
+				const u32 rgb = pTxt[(u0 & u0_mask) >> 1];
+				const u32 c0 = le16_to_u16(CBA_[rgb & 0xf]);
+				const u32 c1 = le16_to_u16(CBA_[rgb >> 4]);
+				if (c0) pDst[0] = u16_to_le16(c0 | msb);
+				if (c1) pDst[1] = u16_to_le16(c1 | msb);
+				pDst += 2; u0 += 2;
+			}
+			if (n & 1) {
+				c = le16_to_u16(CBA_[pTxt[(u0 & u0_mask) >> 1] & 0xf]);
+				if (c) *pDst = u16_to_le16(c | msb);
+			}
+		}
+		return;
+	}
+
 	for (; y0 < y1; ++y0, pPixel += FRAME_WIDTH, ++v0)
 	{
 	  if (y0 & li) continue;

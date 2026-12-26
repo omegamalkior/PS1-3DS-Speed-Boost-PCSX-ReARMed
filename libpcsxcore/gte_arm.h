@@ -41,4 +41,10 @@ void gteMACtoIR_lm1_arm(void *cp2_regs, u32 gte_flags);
 void gteMACtoIR_lm0_nf_arm(void *cp2_regs);
 void gteMACtoIR_lm1_nf_arm(void *cp2_regs);
 
+void gteNCLIP_nf_armv6(psxCP2Regs *cp2_regs, u32 opcode);
+void gteDPCS_part_shift_arm(void *cp2_regs);
+void gteMVMVA_color_nf_arm(psxCP2Regs *cp2_regs, u32 opcode);
+void gteDPCT_sf1lm0_nf_arm(psxCP2Regs *cp2_regs, u32 opcode);
+void gteAVSZ4_nf_arm(psxCP2Regs *cp2_regs, u32 opcode);
+
 #endif /* __GTE_ARM_H__ */

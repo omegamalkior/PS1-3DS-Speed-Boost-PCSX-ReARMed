@@ -47,37 +47,8 @@ static int literalcount;
 void indirect_jump_indexed();
 void indirect_jump();
 void do_interrupt();
-void jump_vaddr_r0();
-void jump_vaddr_r1();
-void jump_vaddr_r2();
-void jump_vaddr_r3();
-void jump_vaddr_r4();
-void jump_vaddr_r5();
-void jump_vaddr_r6();
-void jump_vaddr_r7();
-void jump_vaddr_r8();
-void jump_vaddr_r9();
-void jump_vaddr_r10();
-void jump_vaddr_r12();
-
-void * const jump_vaddr_reg[16] = {
-  jump_vaddr_r0,
-  jump_vaddr_r1,
-  jump_vaddr_r2,
-  jump_vaddr_r3,
-  jump_vaddr_r4,
-  jump_vaddr_r5,
-  jump_vaddr_r6,
-  jump_vaddr_r7,
-  jump_vaddr_r8,
-  jump_vaddr_r9,
-  jump_vaddr_r10,
-  0,
-  jump_vaddr_r12,
-  0,
-  0,
-  0
-};
+void jump_vaddr_fast(void);
+extern char jump_vaddr_fast_r1[];
 
 void invalidate_addr_r0();
 void invalidate_addr_r1();
@@ -605,7 +576,7 @@ static void emit_addimm_and_set_flags(int imm, u_int rt)
   emit_addimm_and_set_flags3(rt, imm, rt);
 }
 
-static void emit_addnop(u_int r)
+static attr_unused void emit_addnop(u_int r)
 {
   assert(r<16);
   assem_debug("add %s,%s,#0 (nop)\n",regname[r],regname[r]);
@@ -1494,7 +1465,7 @@ static attr_unused void emit_addpl_imm(int rs,int imm,int rt)
   output_w32(0x52800000|rd_rn_rm(rt,rs,0)|armval);
 }
 
-static void emit_jno_unlikely(void *a_)
+static attr_unused void emit_jno_unlikely(void *a_)
 {
   //emit_jno(a_);
   assert(a_ == NULL);
@@ -2087,6 +2058,63 @@ static void c2op_call_rgb_func(void *func,int lm,int need_ir,int need_flags)
 #include "../gte_neon.h"
 #include "../gte_arm.h"
 
+#ifdef HAVE_ARMV6
+static inline int c2op_color_ir(int v, int lm)
+{
+  return v > 32767 ? 32767 : v < (lm ? 0 : -32768) ? (lm ? 0 : -32768) : v;
+}
+
+static void c2op_ncct_nf(psxCP2Regs *cp2, u32 opcode)
+{
+  const s16 *light = (const s16 *)&cp2->CP2C.r[8];
+  const s16 *color = (const s16 *)&cp2->CP2C.r[16];
+  int lm = (opcode >> 10) & 1, v, row;
+  u_int rgb = cp2->CP2D.r[6];
+  for (v = 0; v < 3; v++) {
+    const s16 *vec = (const s16 *)&cp2->CP2D.r[v*2];
+    s32 ir[3], mac[3];
+    u_int packed = rgb & 0xff000000;
+    for (row = 0; row < 3; row++) {
+      const s16 *m = light + row*3;
+      s32 a = (s32)(((s64)(m[0]*vec[0]) + m[1]*vec[1] + m[2]*vec[2]) >> 12);
+      ir[row] = c2op_color_ir(a, lm);
+    }
+    for (row = 0; row < 3; row++) {
+      const s16 *m = color + row*3;
+      s64 sum = (s64)(s32)cp2->CP2C.r[13+row] * 4096;
+      s32 a;
+      int b;
+      sum += (s64)m[0]*ir[0] + (s64)m[1]*ir[1] + (s64)m[2]*ir[2];
+      a = c2op_color_ir((s32)(sum >> 12), lm);
+      mac[row] = ((s32)((rgb >> (row*8)) & 255) * a * 16) >> 12;
+      b = mac[row] >> 4;
+      b = b < 0 ? 0 : b > 255 ? 255 : b;
+      packed |= (u_int)b << (row*8);
+    }
+    cp2->CP2D.r[20+v] = packed;
+    if (v == 2) {
+      for (row = 0; row < 3; row++) {
+        cp2->CP2D.r[25+row] = mac[row];
+        cp2->CP2D.p[9+row].sw.l = c2op_color_ir(mac[row], lm);
+      }
+    }
+  }
+  cp2->CP2C.r[31] = 0;
+}
+
+static gte_handler *c2op_get_handler_nf(u32 source)
+{
+  u32 op = source & 0x3f;
+  if (op == GTEOP_AVSZ4)
+    return gteAVSZ4_nf_arm;
+  if (op == GTEOP_DPCT && (source & (1u << 19)) && !(source & (1u << 10)))
+    return gteDPCT_sf1lm0_nf_arm;
+  if (op == GTEOP_NCCT && (source & (1u << 19)))
+    return c2op_ncct_nf;
+  return gteGetHandler_nf(source);
+}
+#endif
+
 static void c2op_assemble(struct compile_state *st, int i, const struct regstat *i_regs)
 {
   u_int c2op = st->source[i] & 0x3f;
@@ -2100,7 +2128,11 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
 #ifdef DRC_DBG
   need_flags = 1;
 #endif
+#ifdef HAVE_ARMV6
+  handler = need_flags ? gteGetHandler(st->source[i]) : c2op_get_handler_nf(st->source[i]);
+#else
   handler = need_flags ? gteGetHandler(st->source[i]) : gteGetHandler_nf(st->source[i]);
+#endif
   if (handler) {
     int need_ir = (gte_unneeded[i+1] & 0xe00) != 0xe00;
     assem_debug("gte op %08x, unneeded %016llx, need_flags %d, need_ir %d\n",
@@ -2114,8 +2146,13 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
         int v  = (st->source[i] >> 15) & 3;
         int cv = (st->source[i] >> 13) & 3;
         int mx = (st->source[i] >> 17) & 3;
-        if ((st->source[i] & (1u << 18)) || cv == 2) // "bugged" mx/cv
+        if ((st->source[i] & (1u << 18)) || cv == 2) { // "bugged" mx/cv
+#ifdef HAVE_ARMV6
+          if (!need_flags && cv != 2 && !(mx & 1))
+            handler = gteMVMVA_color_nf_arm;
+#endif
           goto do_handler;
+        }
         reglist = reglist_full & (CALLER_SAVE_REGS|0x7f0); // +{r4-r10}
         c2op_prologue(st, c2op, i, i_regs, reglist);
         /* r4,r5 = VXYZ(v) packed; r6 = &MX11(mx); r7 = &CV1(cv) */
@@ -2162,6 +2199,10 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
       case GTEOP_NCLIP:
         if (need_flags)
           handler = gteNCLIP_arm;
+#ifdef HAVE_ARMV6
+        else
+          handler = gteNCLIP_nf_armv6;
+#endif
         goto do_handler;
       case GTEOP_OP:
         c2op_prologue(st,c2op,i,i_regs,reglist);
@@ -2173,7 +2214,11 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
         break;
       case GTEOP_DPCS:
         c2op_prologue(st,c2op,i,i_regs,reglist);
+#ifdef HAVE_ARMV6
+        c2op_call_rgb_func(shift?(void *)gteDPCS_part_shift_arm:(void *)gteDPCS_part_noshift,lm,need_ir,need_flags);
+#else
         c2op_call_rgb_func(shift?gteDPCS_part_shift:gteDPCS_part_noshift,lm,need_ir,need_flags);
+#endif
         break;
       case GTEOP_INTPL:
         c2op_prologue(st,c2op,i,i_regs,reglist);
@@ -2414,7 +2459,9 @@ static void multdiv_assemble_arm(int i, const struct regstat *i_regs)
 
 static void do_jump_vaddr(int rs)
 {
-  emit_far_jump(jump_vaddr_reg[rs]);
+  assert(rs >= 0 && rs < HOST_REGS && rs != EXCLUDE_REG);
+  emit_far_jump(rs ? (void *)(jump_vaddr_fast_r1 + (rs - 1) * 8) :
+                     (void *)jump_vaddr_fast);
 }
 
 static void do_preload_rhash(int r) {

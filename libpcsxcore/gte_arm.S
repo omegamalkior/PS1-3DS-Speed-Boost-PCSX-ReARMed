@@ -55,14 +55,14 @@
 @ prepare work reg for usatx (sat to 0..2^(bit-1))
 @ in: wr reg, bit to saturate to
 .macro usatx_prep wr bit
-#ifdef HAVE_ARMV6
+#ifndef HAVE_ARMV6
     mov      \wr, #(1<<(\bit-1))
 #endif
 .endm
 
 .macro usatx rd rs wr bit
 #ifdef HAVE_ARMV6
-    usat     \rd, #\bit, \rs
+    usat     \rd, #(\bit-1), \rs
 #else
     movs     \rd, \rs
     movmi    \rd, #0
@@ -1076,6 +1076,164 @@ FUNCTION(gteMACtoIR_lm1_nf_arm): @ r0=CP2 (d,c)
     stmia    r12, {r1-r3}
     bx       lr
     .size    gteMACtoIR_lm1_nf_arm, .-gteMACtoIR_lm1_nf_arm
+
+#ifdef HAVE_ARMV6
+.syntax unified
+.align 2
+
+/* Flagless NCLIP using 3 ARMv6 SMUSDX signed 16-bit dual cross products. */
+FUNCTION(gteNCLIP_nf_armv6):
+    ldr      r1, [r0, #4*12]
+    ldr      r2, [r0, #4*13]
+    ldr      r3, [r0, #4*14]
+    smusdx   r12, r1, r2
+    smusdx   r2, r2, r3
+    smusdx   r3, r3, r1
+    add      r12, r12, r2
+    add      r12, r12, r3
+    str      r12, [r0, #4*24]
+    mov      r1, #0
+    str      r1, [r0, #4*(32+31)]
+    bx       lr
+    .size    gteNCLIP_nf_armv6, .-gteNCLIP_nf_armv6
+
+/* Flagless AVSZ4: quad depth average + OTZ saturation in ARMv6. */
+FUNCTION(gteAVSZ4_nf_arm):
+    ldrh     r1, [r0, #4*16]
+    ldrh     r2, [r0, #4*17]
+    ldrh     r3, [r0, #4*18]
+    ldrh     r12, [r0, #4*19]
+    add      r1, r1, r2
+    add      r3, r3, r12
+    add      r1, r1, r3
+    ldrsh    r2, [r0, #4*(32+30)]
+    smull    r3, r12, r2, r1
+    str      r3, [r0, #4*24]
+    lsr      r3, r3, #12
+    orr      r3, r3, r12, lsl #20
+    usat     r3, #16, r3
+    strh     r3, [r0, #4*7]
+    mov      r1, #0
+    str      r1, [r0, #4*(32+31)]
+    bx       lr
+    .size    gteAVSZ4_nf_arm, .-gteAVSZ4_nf_arm
+
+/* Flagless DPCT (sf=1, lm=0): triple depth-cueing in ARMv6. */
+FUNCTION(gteDPCT_sf1lm0_nf_arm):
+    push     {r4-r7, lr}
+    ldrsh    r12, [r0, #4*8]
+    ldrb     r7, [r0, #4*6+3]
+    add      r1, r0, #4*20
+    mov      lr, #3
+1:
+.irp k, 0, 1, 2
+    ldrb     r2, [r1, #\k]
+    ldr      r3, [r0, #4*(32+21+\k)]
+    sub      r3, r3, r2, lsl #4
+    ssat     r3, #16, r3
+    mul      r3, r12, r3
+    add      r3, r3, r2, lsl #16
+    asr      r3, r3, #12
+    str      r3, [r0, #4*(25+\k)]
+    usat     r2, #8, r3, asr #4
+    strb     r2, [r1, #\k]
+.endr
+    strb     r7, [r1, #3]
+    add      r1, r1, #4
+    subs     lr, lr, #1
+    bne      1b
+    ldr      r1, [r0, #4*25]
+    ldr      r2, [r0, #4*26]
+    ldr      r3, [r0, #4*27]
+    ssat     r1, #16, r1
+    ssat     r2, #16, r2
+    ssat     r3, #16, r3
+    strh     r1, [r0, #4*9]
+    strh     r2, [r0, #4*10]
+    strh     r3, [r0, #4*11]
+    mov      r1, #0
+    str      r1, [r0, #4*(32+31)]
+    pop      {r4-r7, pc}
+    .size    gteDPCT_sf1lm0_nf_arm, .-gteDPCT_sf1lm0_nf_arm
+
+/* gteDPCS_part_shift (sf=1) in ARMv6 with exact MAC1-3 and FLAG bits. */
+.macro dpcs_channel cofs fofs mofs vflag bflag
+    ldrb     r1, [r0, #\cofs]
+    ldr      r4, [r0, #\fofs]
+    mov      r3, #\vflag
+    subs     r4, r4, r1, lsl #4
+    movpl    r3, r3, lsr #3
+    orrvs    lr, lr, r3
+    ssat     r5, #16, r4
+    cmp      r5, r4
+    orrne    lr, lr, #\bflag
+    mul      r5, r12, r5
+    add      r5, r5, r1, lsl #16
+    asr      r5, r5, #12
+    str      r5, [r0, #\mofs]
+.endm
+
+FUNCTION(gteDPCS_part_shift_arm):
+    push     {r4, r5, lr}
+    ldrsh    r12, [r0, #4*8]
+    mov      lr, #0
+    dpcs_channel 4*6+0, 4*(32+21), 4*25, (1<<30), (1<<24)
+    dpcs_channel 4*6+1, 4*(32+22), 4*26, (1<<29), (1<<23)
+    dpcs_channel 4*6+2, 4*(32+23), 4*27, (1<<28), (1<<22)
+    str      lr, [r0, #4*(32+31)]
+    pop      {r4, r5, pc}
+    .size    gteDPCS_part_shift_arm, .-gteDPCS_part_shift_arm
+
+/* Flagless MVMVA with colour matrix (mx=2, cv 0/1/3). */
+FUNCTION(gteMVMVA_color_nf_arm):
+    push     {r3-r11, lr}
+    mov      r11, r1
+    and      r2, r1, #3<<15
+    cmp      r2, #3<<15
+    beq      1f
+    add      r2, r0, r2, lsr #12
+    ldrd     r4, r5, [r2]
+    b        2f
+1:  ldrh     r4, [r0, #4*9]
+    ldrh     r6, [r0, #4*10]
+    ldrh     r5, [r0, #4*11]
+    orr      r4, r4, r6, lsl #16
+2:  add      r6, r0, #4*(32+16)
+    and      r2, r1, #3<<13
+    cmp      r2, #3<<13
+    beq      3f
+    add      r7, r0, #4*(32+5)
+    add      r7, r7, r2, lsr #8
+    tst      r11, #1<<19
+    beq      4f
+    bl       gteMVMVA_part_sf1_arm
+    b        5f
+4:  bl       gteMVMVA_part_sf0_arm
+    b        5f
+3:  tst      r11, #1<<19
+    beq      6f
+    bl       gteMVMVA_part_sf1cv3_arm
+    b        5f
+6:  bl       gteMVMVA_part_sf0cv3_arm
+5:  add      r12, r0, #4*25
+    ldmia    r12, {r1-r3}
+    tst      r11, #1<<10
+    bne      7f
+    ssat     r1, #16, r1
+    ssat     r2, #16, r2
+    ssat     r3, #16, r3
+    b        8f
+7:  usat     r1, #15, r1
+    usat     r2, #15, r2
+    usat     r3, #15, r3
+8:  strh     r1, [r0, #4*9]
+    strh     r2, [r0, #4*10]
+    strh     r3, [r0, #4*11]
+    mov      r1, #0
+    str      r1, [r0, #4*(32+31)]
+    pop      {r3-r11, pc}
+    .size    gteMVMVA_color_nf_arm, .-gteMVMVA_color_nf_arm
+#endif /* HAVE_ARMV6 */
 
 #endif // FLAGLESS
 

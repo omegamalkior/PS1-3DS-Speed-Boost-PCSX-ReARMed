@@ -1,5 +1,5 @@
 
-#ifdef __arm__
+#if defined(__arm__) && !defined(_3DS)
 #define CORTEX_A8_BRANCH_PREDICTION_HACK 1
 #endif
 

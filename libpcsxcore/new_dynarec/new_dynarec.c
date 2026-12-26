@@ -944,10 +944,18 @@ static u_int get_page(u_int vaddr)
 }
 
 // get a page for looking for a block that has vaddr
-// (needed because the block may start in previous page)
+// (a MAXBLOCK-instruction block can start up to 4 pages earlier)
+static u_int get_page_prev_invalidate(u_int vaddr)
+{
+  const u_int preceding = (MAXBLOCK * 4 + 4095) >> 12;
+  u_int page = get_page(vaddr);
+  page -= min(page & 511, preceding);
+  return page;
+}
+
+// Preserve existing lookup/entry selection so guest IRQ timing is unchanged.
 static u_int get_page_prev(u_int vaddr)
 {
-  assert(MAXBLOCK <= (1 << 12));
   u_int page = get_page(vaddr);
   if (page & 511)
     page--;
@@ -1041,7 +1049,7 @@ static void mark_invalid_code(u_int vaddr, u_int len, char invalid)
 
 static attr_unused void check_for_block_changes(u_int start, u_int end)
 {
-  u_int start_page = get_page_prev(start);
+  u_int start_page = get_page_prev_invalidate(start);
   u_int end_page = get_page(end - 1);
   u_int page;
 
@@ -1922,7 +1930,7 @@ static int invalidate_range(u_int start, u_int end,
   u32 *inv_start_ret, u32 *inv_end_ret)
 {
   struct block_info *last_block = NULL;
-  u_int start_page = get_page_prev(start);
+  u_int start_page = get_page_prev_invalidate(start);
   u_int end_page = get_page(end - 1);
   u_int start_m = pmmask(start);
   u_int end_m = pmmask(end - 1);
@@ -2004,7 +2012,7 @@ void new_dynarec_invalidate_range(unsigned int start, unsigned int end)
 // check if the range may need invalidation (must be thread-safe)
 int new_dynarec_quick_check_range(unsigned int start, unsigned int end)
 {
-  u_int start_page = get_page_prev(start);
+  u_int start_page = get_page_prev_invalidate(start);
   u_int end_page = get_page(end - 1);
   u_int page;
 

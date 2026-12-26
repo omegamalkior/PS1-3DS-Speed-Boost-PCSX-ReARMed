@@ -181,54 +181,29 @@ FUNCTION(dyna_linker):
 	.size	dyna_linker, .-dyna_linker
 
 	.align	2
-FUNCTION(jump_vaddr_r1):
-	mov	r0, r1
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r1, .-jump_vaddr_r1
-FUNCTION(jump_vaddr_r2):
-	mov	r0, r2
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r2, .-jump_vaddr_r2
-FUNCTION(jump_vaddr_r3):
-	mov	r0, r3
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r3, .-jump_vaddr_r3
-FUNCTION(jump_vaddr_r4):
-	mov	r0, r4
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r4, .-jump_vaddr_r4
-FUNCTION(jump_vaddr_r5):
-	mov	r0, r5
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r5, .-jump_vaddr_r5
-FUNCTION(jump_vaddr_r6):
-	mov	r0, r6
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r6, .-jump_vaddr_r6
-FUNCTION(jump_vaddr_r8):
-	mov	r0, r8
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r8, .-jump_vaddr_r8
-FUNCTION(jump_vaddr_r9):
-	mov	r0, r9
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r9, .-jump_vaddr_r9
-FUNCTION(jump_vaddr_r10):
-	mov	r0, r10
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r10, .-jump_vaddr_r10
-FUNCTION(jump_vaddr_r12):
-	mov	r0, r12
-	b	jump_vaddr_r0
-	.size	jump_vaddr_r12, .-jump_vaddr_r12
-FUNCTION(jump_vaddr_r7):
-	add	r0, r7, #0
-	.size	jump_vaddr_r7, .-jump_vaddr_r7
-FUNCTION(jump_vaddr_r0):
-	ldr     r1, [fp, #LO_hash_table_ptr]
+/* Inline 2-way hash table lookup before falling back to ndrc_get_addr_ht. */
+FUNCTION(jump_vaddr_fast):
+	ldr	r1, [fp, #LO_hash_table_ptr]
+	eor	r2, r0, r0, lsr #16
+	uxth	r2, r2
+	add	r2, r1, r2, lsl #4
+	bic	r3, r0, #3
+	ldr	ip, [r2]
+	cmp	ip, r3
+	ldreq	pc, [r2, #8]
+	ldr	ip, [r2, #4]
+	cmp	ip, r3
+	ldreq	pc, [r2, #12]
 	bl	ndrc_get_addr_ht
 	bx	r0
-	.size	jump_vaddr_r0, .-jump_vaddr_r0
+	.size	jump_vaddr_fast, .-jump_vaddr_fast
+
+FUNCTION(jump_vaddr_fast_r1):
+.irp reg,1,2,3,4,5,6,7,8,9,10,11,12
+	mov	r0, r\reg
+	b	jump_vaddr_fast
+.endr
+	.size	jump_vaddr_fast_r1, .-jump_vaddr_fast_r1
 
 	.align	2
 FUNCTION(cc_interrupt):
