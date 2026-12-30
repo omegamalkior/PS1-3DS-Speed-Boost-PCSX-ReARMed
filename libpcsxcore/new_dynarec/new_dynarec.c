@@ -6848,15 +6848,15 @@ static int vsync1_loop_check(struct compile_state *st, int i)
   return 1;
 }
 
-static u32 vsync1_hcnt(u32 c)
+static u32 vsync1_hcnt(u32 c, u32 rate)
 {
-  return ((uint64_t)(c - rcnts[1].cycleStart) * 0x1e6cde) >> 32;
+  return (u32)(c - rcnts[1].cycleStart) / rate;
 }
 
-static int ndrc_vsync1_skip(int cc)
+static int ndrc_vsync1_skip(int cc, u32 a)
 {
   static u32 x1, d1, lc1;
-  u32 x = last_count + cc, d = x - x1, a = vsync1_rcnt_ptr, v;
+  u32 x = last_count + cc, d = x - x1, rate = rcnts[1].rate, v;
   int k, ke;
   x1 = x;
   if (last_count != lc1) {
@@ -6864,20 +6864,20 @@ static int ndrc_vsync1_skip(int cc)
     d1 = 0;
     return cc;
   }
-  if (d != d1 || d - 1 >= 4096 || (rcnts[1].mode & 0x101) != 0x100 || !is_ram_addr(a)
+  if (rate <= 1 || d != d1 || d - 1 >= 4096 || (rcnts[1].mode & 0x101) != 0x100 || !is_ram_addr(a)
       || (psxMu32(a) & 0x1fffffff) != 0x1f801110) {
     d1 = d;
     return cc;
   }
-  v = vsync1_hcnt(x);
-  if (vsync1_hcnt(x - d) != v)
+  v = vsync1_hcnt(x, rate);
+  if (vsync1_hcnt(x - d, rate) != v)
     return cc;
-  k = (rcnts[1].rate - (x - rcnts[1].cycleStart) % rcnts[1].rate) / d - 1;
+  k = (rate - (x - rcnts[1].cycleStart) % rate) / d - 1;
   ke = -cc / (int)d - 2;
   if (ke < k)
     k = ke;
   for (; k > 0; k--)
-    if (vsync1_hcnt(x + (k + 1) * d) == v)
+    if (vsync1_hcnt(x + (k + 1) * d, rate) == v)
       break;
   if (k <= 0)
     return cc;
@@ -6890,6 +6890,7 @@ static void vsync1_loop_assemble(int i, int cc)
   u_int reglist = get_host_reglist(branch_regs[i].regmap);
   save_regs(reglist);
   emit_mov(cc, 0);
+  emit_movimm(vsync1_rcnt_ptr, 1);
   emit_far_call(ndrc_vsync1_skip);
   emit_mov(0, cc);
   restore_regs(reglist);
