@@ -24,7 +24,7 @@
 @ dither: 2 if on
 @ assumes r0 as dst ptr, dither value at [sp, #8]
 @ assumes and must retain flags from input (tst \rp, \rp)
-.macro modulate dither rp mbr mg t0 t1 t2
+.macro modulate dither rp mbr mg t0 t1 t2 exact=0
     and     \t0, \rp, #0x001f
     and     \t1, \rp, #0x03e0
     and     \t2, \rp, #0x7c00
@@ -32,12 +32,19 @@
     smulbt  \t1, \t1, \mg        @ -> 0000 000o gggg gxxx  xxxx xxxx xxx0 0000
     smulbt  \t2, \t2, \mbr       @ -> 00ob bbbb xxxx xxxx  xxxx xx00 0000 0000
 .if \dither == 2
+.if \exact
+    @ One signed dither byte per pixel, leaving the green coefficient intact.
+    and     \rp, r0, #6
+    add     \rp, sp, \rp, lsr #1
+    ldrsb   \rp, [\rp, #8]
+.else
     ldr     \mg, [sp, #8]        @ dither_val
     mov     \rp, #0x18
     and     \rp, \rp, r0, lsl #2
     mov     \rp, \mg, ror \rp
     mov     \mg, \mbr, lsl #8    @ restore mg
     sxtb    \rp, \rp
+.endif
     add     \t0, \t0, \rp, lsl #7
     add     \t1, \t1, \rp, lsl #12
     add     \t2, \t2, \rp, lsl #17
@@ -769,6 +776,163 @@ FUNCTION(poly_utx_g1d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int c
     .cfi_endproc
 
 
+@ Untextured Gouraud semi-transparent (no dither, no mask) - 2 pixels per loop!
+@ semit: 0=50/50 (fast 0x7bde matching gpu_inner_blend.h), 1=add, 2=sub, 3=add 25%
+.macro utx_g_blend_1px semit src dst tmp1 tmp2
+.if \semit == 0
+    bic     \dst, \dst, #0x8000
+    eor     \tmp1, \src, \dst
+    and     \tmp1, \tmp1, r10
+    usub16  \dst, \dst, \tmp1
+    uhadd16 \src, \src, \dst
+.elseif \semit == 1
+    bic     \dst, \dst, #0x8000
+    semitrans13p \src, \dst, r10, \tmp1
+.elseif \semit == 3
+    bic     \dst, \dst, #0x8000
+    and     \src, r11, \src, lsr #2
+    semitrans13p \src, \dst, r10, \tmp1
+.elseif \semit == 2
+    and     \tmp1, \dst, r8
+    and     \tmp2, \src, r8
+    uqsub16 \tmp1, \tmp1, \tmp2
+    and     \tmp2, \dst, r8, lsl #5
+    and     r11,   \src, r8, lsl #5
+    uqsub16 \tmp2, \tmp2, r11
+    and     \dst,  \dst, r8, lsl #10
+    and     \src,  \src, r8, lsl #10
+    uqsub16 \src,  \dst, \src
+    orr     \src,  \src, \tmp1
+    orr     \src,  \src, \tmp2
+.endif
+.endm
+
+.macro utx_g_blend_2px semit src dst tmp1 tmp2
+.if \semit == 0
+    bic     \dst, \dst, #0x8000
+    bic     \dst, \dst, #0x80000000
+    eor     \tmp1, \src, \dst
+    and     \tmp1, \tmp1, r10
+    usub16  \dst, \dst, \tmp1
+    uhadd16 \src, \src, \dst
+.elseif \semit == 1
+    bic     \dst, \dst, #0x8000
+    bic     \dst, \dst, #0x80000000
+    semitrans13p \src, \dst, r10, \tmp1
+.elseif \semit == 3
+    bic     \dst, \dst, #0x8000
+    bic     \dst, \dst, #0x80000000
+    and     \src, r11, \src, lsr #2
+    semitrans13p \src, \dst, r10, \tmp1
+.elseif \semit == 2
+    and     \tmp1, \dst, r8
+    and     \tmp2, \src, r8
+    uqsub16 \tmp1, \tmp1, \tmp2
+    and     \tmp2, \dst, r8, lsl #5
+    and     r11,   \src, r8, lsl #5
+    uqsub16 \tmp2, \tmp2, r11
+    and     \dst,  \dst, r8, lsl #10
+    and     \src,  \src, r8, lsl #10
+    uqsub16 \src,  \dst, \src
+    orr     \src,  \src, \tmp1
+    orr     \src,  \src, \tmp2
+.endif
+.endm
+
+.macro poly_utx_g_st_asm_m name semit
+FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count)
+    .cfi_startproc
+    stmfd   sp!, {r4-r11,lr}
+    .cfi_def_cfa_offset 4*9
+    .cfi_rel_offset lr, 4*8
+    ldrh    r3, [r1, #0x2a]       @ g16
+    ldrh    r4, [r1, #0x2c]       @ b16
+    ldrh    r5, [r1, #0x30]       @ r16_inc
+    ldrh    r6, [r1, #0x32]       @ g16_inc
+    ldrh    r7, [r1, #0x34]       @ b16_inc
+    ldrh    r1, [r1, #0x28]       @ r16
+    mov     r8, #0x1f
+    pkhbt   r8, r8, r8, lsl #16   @ 0x001f001f
+.if \semit == 0 || \semit == 1 || \semit == 3
+    mov     r10, #0x0420
+.if \semit != 0
+    orr     r10, r10, #1
+.endif
+    pkhbt   r10, r10, r10, lsl #16 @ 0x04210421
+.if \semit == 3
+    mov     r11, #0x1c00
+    orr     r11, r11, #0x00e7
+    pkhbt   r11, r11, r11, lsl #16 @ 0x1ce71ce7
+.endif
+.endif
+    tst     r0, #2
+    beq     0f @ pairs
+@ do_one_head:
+    and     r9, r8, r1, lsr #11
+    and     r12,r8, r3, lsr #11
+    and     lr, r8, r4, lsr #11
+    uadd16  r1, r1, r5
+    uadd16  r3, r3, r6
+    uadd16  r4, r4, r7
+    orr     r12,r9, r12,lsl #5
+    orr     r12,r12,lr ,lsl #10
+    ldrh    r9, [r0]
+    utx_g_blend_1px \semit, r12, r9, lr, r10
+    subs    r2, r2, #1
+    strh    r12,[r0], #2
+    ble     1f
+0: @ pairs:
+    subs    r2, r2, #2
+    bmi     2f @ single trailing pixel
+    add     r9, r1, r5
+    add     r12,r3, r6
+    add     lr, r4, r7
+    pkhbt   r1, r1, r9, lsl #16   @ r_next | r
+    pkhbt   r3, r3, r12,lsl #16   @ g_next | g
+    pkhbt   r4, r4, lr, lsl #16   @ b_next | b
+    pkhbt   r5, r5, r5, lsl #16
+    pkhbt   r6, r6, r6, lsl #16
+    pkhbt   r7, r7, r7, lsl #16
+    uadd16  r5, r5, r5            @ r_inc *= 2
+    uadd16  r6, r6, r6
+    uadd16  r7, r7, r7
+0: @ pairs_loop:
+    and     r9, r8, r1, lsr #11
+    and     r12,r8, r3, lsr #11
+    and     lr, r8, r4, lsr #11
+    uadd16  r1, r1, r5
+    uadd16  r3, r3, r6
+    uadd16  r4, r4, r7
+    orr     r12,r9, r12,lsl #5
+    orr     r12,r12,lr ,lsl #10
+    ldr     r9, [r0]
+    utx_g_blend_2px \semit, r12, r9, lr, r10
+    str     r12,[r0], #4
+    subs    r2, r2, #2
+    bpl     0b
+    cmn     r2, #1
+    bne     1f
+2: @ single_tail (r1/r3/r4 low16 holds next pixel):
+    and     r9, r8, r1, lsr #11
+    and     r12,r8, r3, lsr #11
+    and     lr, r8, r4, lsr #11
+    orr     r12,r9, r12,lsl #5
+    orr     r12,r12,lr ,lsl #10
+    uxth    r12,r12
+    ldrh    r9, [r0]
+    utx_g_blend_1px \semit, r12, r9, lr, r10
+    strh    r12,[r0]
+1:
+    ldmfd   sp!, {r4-r11,pc}
+    .cfi_endproc
+.endm
+
+poly_utx_g_st_asm_m poly_utx_g1d0m0st0_asm, 0
+poly_utx_g_st_asm_m poly_utx_g1d0m0st1_asm, 1
+poly_utx_g_st_asm_m poly_utx_g1d0m0st2_asm, 2
+poly_utx_g_st_asm_m poly_utx_g1d0m0st3_asm, 3
+
+
 @ r0: dst          r7 : b16_inc
 @ r1: r16          r8 : 0x001f001f
 @ r2: count        r9 : scratch
@@ -913,10 +1077,17 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     ldr     r12,[r1, #0x1c]    @ v_inc
     pld_    r3                 @ clut
 .if \light
+.if \semit == 2
+    and     r11, r10, #0xff00
+    mov     r11, r11, lsl #15
+    uxtb16  r10, r10
+    mov     r10, r10, lsl #7
+.else
     mov     r10,r10,lsl #7     @ 0bbb bbbb 0ggg gggg 0rrr rrrr r000 0000
     bic     r10,r10,#1<<23
     bic     r10,r10,#1<<15
     mov     r11,r10,lsl #8     @ 0ggg gggg ...
+.endif
 .endif
     tst     r12,r12
     ldr     r1, [r1]           @ src
@@ -971,7 +1142,7 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     tst     r12,r12
     beq     0b
 .if \light
-    modulate \light, r12, r10, r11, r7, r8, lr
+    modulate \light, r12, r10, r11, r7, r8, lr, (\semit == 2)
 .endif
 .if \semit == 0
     ldrhmi  r7, [r0]
@@ -994,6 +1165,24 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     mov     r8, #0x0420
     orr     r8, r8, #1
     semitrans13p r12, r7, r8, lr
+    orr     r12,r12,#0x8000
+.elseif \semit == 2
+    ldrhmi  r7, [r0]
+    strhpl  r12,[r0]
+    bpl     0b
+    and     r8, r7, #0x001f          @ dst_r
+    and     lr, r12,#0x001f          @ src_r
+    uqsub16 r8, r8, lr               @ out_r
+    and     lr, r7, #0x03e0          @ dst_g
+    and     r7, r7, #0x7c00          @ dst_b
+    orr     r7, lr, r7, lsl #16      @ (dst_b<<16)|dst_g
+    and     lr, r12,#0x03e0          @ src_g
+    and     r12,r12,#0x7c00          @ src_b
+    orr     r12,lr, r12,lsl #16      @ (src_b<<16)|src_g
+    uqsub16 r7, r7, r12              @ (out_b<<16)|out_g
+    orr     r12,r8, r7, lsr #16      @ out_r|out_b
+    uxth    r7, r7                   @ out_g
+    orr     r12,r12,r7               @ out_r|out_g|out_b
     orr     r12,r12,#0x8000
 .endif
     strh    r12,[r0]
@@ -1116,7 +1305,7 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     tst     r12,r12
     beq     0b
 .if \light
-    modulate \light, r12, r10, r11, r5, r6, lr
+    modulate \light, r12, r10, r11, r5, r6, lr, (\semit == 2)
 .endif
 .if \semit == 0
     ldrhmi  r6, [r0]
@@ -1141,6 +1330,25 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     mov     r5, #0x0420
     orr     r5, r5, #1
     semitrans13p r12, r6, r5, lr
+    orr     r12,r12,#0x8000
+.elseif \semit == 2
+    ldrhmi  r6, [r0]
+    strhpl  r12,[r0]
+    ldmiapl sp, {r5,r6}
+    bpl     0b
+    and     r5, r6, #0x001f          @ dst_r
+    and     lr, r12,#0x001f          @ src_r
+    uqsub16 r5, r5, lr               @ out_r
+    and     lr, r6, #0x03e0          @ dst_g
+    and     r6, r6, #0x7c00          @ dst_b
+    orr     r6, lr, r6, lsl #16      @ (dst_b<<16)|dst_g
+    and     lr, r12,#0x03e0          @ src_g
+    and     r12,r12,#0x7c00          @ src_b
+    orr     r12,lr, r12,lsl #16      @ (src_b<<16)|src_g
+    uqsub16 r6, r6, r12              @ (out_b<<16)|out_g
+    orr     r12,r5, r6, lsr #16      @ out_r|out_b
+    uxth    r6, r6                   @ out_g
+    orr     r12,r12,r6               @ out_r|out_g|out_b
     orr     r12,r12,#0x8000
 .endif
     strh    r12,[r0]
@@ -1169,17 +1377,25 @@ poly_4_8bpp_asm_m poly_8bp_l1d0m0st0_asm, 8, 1,  0
 poly_4_8bpp_asm_m poly_8bp_l1d1m0std_asm, 8, 2, -1
 poly_4_8bpp_asm_m poly_8bp_l1d1m0st0_asm, 8, 2,  0
 poly_4_8bpp_asm_m poly_4bp_l0d0m0st1_asm, 4, 0,  1
+poly_4_8bpp_asm_m poly_4bp_l0d0m0st2_asm, 4, 0,  2
 poly_4_8bpp_asm_m poly_4bp_l0d0m0st3_asm, 4, 0,  3
 poly_4_8bpp_asm_m poly_4bp_l1d0m0st1_asm, 4, 1,  1
+poly_4_8bpp_asm_m poly_4bp_l1d0m0st2_asm, 4, 1,  2
 poly_4_8bpp_asm_m poly_4bp_l1d0m0st3_asm, 4, 1,  3
 poly_4_8bpp_asm_m poly_4bp_l1d1m0st1_asm, 4, 2,  1
+poly_4_8bpp_asm_m poly_4bp_l1d1m0st2_asm, 4, 2,  2
 poly_4_8bpp_asm_m poly_4bp_l1d1m0st3_asm, 4, 2,  3
 poly_4_8bpp_asm_m poly_8bp_l0d0m0st1_asm, 8, 0,  1
+poly_4_8bpp_asm_m poly_8bp_l0d0m0st2_asm, 8, 0,  2
 poly_4_8bpp_asm_m poly_8bp_l0d0m0st3_asm, 8, 0,  3
 poly_4_8bpp_asm_m poly_8bp_l1d0m0st1_asm, 8, 1,  1
+poly_4_8bpp_asm_m poly_8bp_l1d0m0st2_asm, 8, 1,  2
 poly_4_8bpp_asm_m poly_8bp_l1d0m0st3_asm, 8, 1,  3
 poly_4_8bpp_asm_m poly_8bp_l1d1m0st1_asm, 8, 2,  1
+poly_4_8bpp_asm_m poly_8bp_l1d1m0st2_asm, 8, 2,  2
 poly_4_8bpp_asm_m poly_8bp_l1d1m0st3_asm, 8, 2,  3
+poly_4_8bpp_asm_m poly_4bp_lcd0m0st2_asm, 4, 0,  2, 1
+poly_4_8bpp_asm_m poly_8bp_lcd0m0st2_asm, 8, 0,  2, 1
 poly_4_8bpp_asm_m poly_4bp_lcd0m0std_asm, 4, 0, -1, 1
 poly_4_8bpp_asm_m poly_4bp_lcd0m0st0_asm, 4, 0,  0, 1
 poly_4_8bpp_asm_m poly_4bp_lcd0m0st1_asm, 4, 0,  1, 1
@@ -1254,15 +1470,25 @@ FUNCTION(poly_16bp_l0d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int 
 @ light a clut for the "lc" functions above, which then need no lighting
 @ out: 0 if transparent, else the lit color | 1<<16 | stp<<31,
 @      so that a color that was lit to 0 is still drawn
+FUNCTION(poly_light_clut_st2_asm):
+    .cfi_startproc
+    and     r12, r3, #0xff00
+    mov     r12, r12, lsl #15
+    uxtb16  r3, r3
+    mov     r3, r3, lsl #7
+    b       .Lclut_columns
+    .cfi_endproc
+
 FUNCTION(poly_light_clut_asm): @ (u32 *d, const u16 *clut, int count, u32 rbg)
     .cfi_startproc
-    stmfd   sp!, {r4-r7,lr}
-    .cfi_def_cfa_offset 4*5
-    .cfi_rel_offset lr, 4*4
     mov     r3, r3, lsl #7     @ 0bbb bbbb 0ggg gggg 0rrr rrrr r000 0000
     bic     r3, r3, #1<<23
     bic     r3, r3, #1<<15
     mov     r12,r3, lsl #8     @ 0ggg gggg ...
+.Lclut_columns:
+    stmfd   sp!, {r4-r7,lr}
+    .cfi_def_cfa_offset 4*5
+    .cfi_rel_offset lr, 4*4
 0:
     ldrsh   r4, [r1], #2
     tst     r4, r4
@@ -1316,6 +1542,9 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     pld_    r3                    @ clut
     usub16  r6, r6, r7            @ g16|r16  adjust for loop
     usub16  r2, r2, r8            @ b16
+.if \bpp == 4
+    bic     r9, r9, #7            @ align U to an eight-texel word
+.endif
     stmia   sp, {r7-r9}           @ save gr16_inc, b16_inc, mask_v00u
     @ load the first texel:
     and     lr, r5, r9, lsr #(24-10) @ l_v & (l_v_msk=mask_v00u>>14)
@@ -1343,15 +1572,8 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     bmi     1f @ done
     @ prepare for the next texel load/preload:
     and     lr, r5, r9, lsr #(24-10) @ l_v & (l_v_msk=mask_v00u>>14)
-    and     r12,r4, r9, lsl #10
+    and     r8, r4, r9, lsl #10
     add     lr, r1, lr, lsl #1
-.if \bpp == 4
-    mov     r12,r12,lsr #13
-    add     r8, lr, r12, lsl #2
-.else
-    add     r8, lr, r12, lsr #10
-.endif
-    @pld     [r8]                  @ doesn't help?
     @ process texels
 .if \bpp == 4
     sub     r12,r4, r10           @ undo u_next
@@ -1368,13 +1590,13 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     add     r5, r5, r11           @ v_next_next
     @ load the pixel
     ldrsh   r12,[r3, r12]
-    ldmia   sp, {r9, lr}          @ gr16_inc, b16_inc
     @ the slow next texel load:
 .if \bpp == 4
-    ldr     r7, [r8]
+    ldr     r7, [lr, r8, lsr #11]
 .else
-    ldrb    r7, [r8]
+    ldrb    r7, [lr, r8, lsr #10]
 .endif
+    ldmia   sp, {r9, lr}          @ gr16_inc, b16_inc
     uadd16  r6, r6, r9            @ g16|r16 current
     uadd16  r2, r2, lr            @ b16 current
     tst     r12,r12
@@ -1459,14 +1681,10 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
 @ Dedicated 4bpp Gouraud span without dithering or semi-transparency.
 FUNCTION(poly_4bp_lgd0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     .cfi_startproc
-    mov     r12,sp
-    bic     sp, #31               @ align stack
-    sub     r12, r12, sp
-    stmfd   sp!,{r4-r11}
-    sub     sp, #32
-    str     r12,[sp, #0x18]       @ save sp_offset
-    str     lr, [sp, #0x1c]
-    .cfi_rel_offset lr, 0x1c
+    stmfd   sp!,{r4-r11,lr}
+    .cfi_def_cfa_offset 4*9
+    .cfi_rel_offset lr, 4*8
+    sub     sp, #16
     ldr     r3, [r1, 0x04]        @ clut
     ldrd    r4, r5, [r1, 0x08]    @ u, v
     ldrd    r10,r11,[r1, 0x18]    @ u_inc, v_inc
@@ -1500,14 +1718,13 @@ FUNCTION(poly_4bp_lgd0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int c
     ror     r7, r7, r12
     and     r7, r7, #0x1e         @ byte offset into CLUT
     and     lr, r5, r9, lsr #14
-    and     r12, r4, r9, lsl #10
+    and     r8, r4, r9, lsl #10
     add     lr, r1, lr, lsl #1
-    add     r8, lr, r12, lsr #11
     add     r5, r5, r11
     ldrsh   r12, [r3, r7]
-    ldmia   sp, {r9, lr}          @ gr16_inc, b16_inc
     @ the slow next texel load:
-    ldr     r7, [r8]
+    ldr     r7, [lr, r8, lsr #11]
+    ldmia   sp, {r9, lr}          @ gr16_inc, b16_inc
     uadd16  r6, r6, r9            @ g16|r16 current
     uadd16  r2, r2, lr            @ b16 current
     tst     r12,r12
@@ -1533,13 +1750,8 @@ FUNCTION(poly_4bp_lgd0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int c
     subs    r2, r2, #1<<16
     bpl     0b
 1: @ done
-    @pld     [sp, #64]
-    ldr     r0, [sp, #0x18]       @ sp_offset
-    ldr     lr, [sp, #0x1c]
-    add     sp, sp, #32
-    ldmfd   sp!,{r4-r11}
-    add     sp, sp, r0
-    bx      lr
+    add     sp, sp, #16
+    ldmfd   sp!,{r4-r11,pc}
     .cfi_endproc
 poly_4bpp_g_asm_m poly_4bp_lgd0m0st0_asm, 0,  0
 poly_4bpp_g_asm_m poly_4bp_lgd0m0st1_asm, 0,  1

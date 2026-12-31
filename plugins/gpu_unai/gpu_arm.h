@@ -58,6 +58,10 @@ void sprite_driver_8bpp_l1_st1_asm(void *pPixel, const u8 *pTxt_base,
 
 void poly_utx_l0d0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_utx_g1d0m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_utx_g1d0m0st0_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_utx_g1d0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_utx_g1d0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_utx_g1d0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_utx_g1d1m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_utx_g1d1m1std_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_4bp_l1d0m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
@@ -85,27 +89,36 @@ void poly_8bp_l1d0m0st0_asm(void *d, const struct gpu_unai_inner_t *inn, int cou
 void poly_8bp_l1d1m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_8bp_l1d1m0st0_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_4bp_l0d0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_4bp_l0d0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_l0d0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_l1d0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_4bp_l1d0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_l1d0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_l1d1m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
+void poly_4bp_l1d1m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_4bp_l1d1m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_8bp_l0d0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_8bp_l0d0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_l0d0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_l1d0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_8bp_l1d0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_l1d0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_l1d1m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
+void poly_8bp_l1d1m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_8bp_l1d1m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count, u32 dv);
 void poly_4bp_lcd0m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_lcd0m0st0_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_lcd0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_4bp_lcd0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_4bp_lcd0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_lcd0m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_lcd0m0st0_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_lcd0m0st1_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
+void poly_8bp_lcd0m0st2_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_8bp_lcd0m0st3_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_16bp_l0d0m0std_asm(void *d, const struct gpu_unai_inner_t *inn, int count);
 void poly_light_clut_asm(u32 *d, const void *clut, int count, u32 bgr0888);
+void poly_light_clut_st2_asm(u32 *d, const void *clut, int count, u32 bgr0888);
 
 #endif // HAVE_ARMV6
 

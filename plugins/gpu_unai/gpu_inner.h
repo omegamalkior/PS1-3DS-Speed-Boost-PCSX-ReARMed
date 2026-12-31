@@ -877,16 +877,24 @@ static void PolySpanMaybeAsm(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count
 	case 0x023: poly_4bp_l1d0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x02a: poly_4bp_l0d0m0st1_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x02b: poly_4bp_l1d0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x032: poly_4bp_l0d0m0st2_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x033: poly_4bp_l1d0m0st2_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x03a: poly_4bp_l0d0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x03b: poly_4bp_l1d0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x041: poly_8bp_l1d0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x043: poly_8bp_l1d0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x04a: poly_8bp_l0d0m0st1_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x04b: poly_8bp_l1d0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x052: poly_8bp_l0d0m0st2_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x053: poly_8bp_l1d0m0st2_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x05a: poly_8bp_l0d0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x05b: poly_8bp_l1d0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x060: poly_16bp_l0d0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x081: poly_utx_g1d0m0std_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x083: poly_utx_g1d0m0st0_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x08b: poly_utx_g1d0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x093: poly_utx_g1d0m0st2_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x09b: poly_utx_g1d0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0a1: poly_4bp_lgd0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0a3: poly_4bp_lgd0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x0ab: poly_4bp_lgd0m0st1_asm(pDst, &gpu_unai.inn, count); break;
@@ -898,10 +906,12 @@ static void PolySpanMaybeAsm(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count
 	case 0x221: poly_4bp_l1d1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x223: poly_4bp_l1d1m0st0_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x22b: poly_4bp_l1d1m0st1_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x233: poly_4bp_l1d1m0st2_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x23b: poly_4bp_l1d1m0st3_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x241: poly_8bp_l1d1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x243: poly_8bp_l1d1m0st0_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x24b: poly_8bp_l1d1m0st1_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
+	case 0x253: poly_8bp_l1d1m0st2_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x25b: poly_8bp_l1d1m0st3_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x281: poly_utx_g1d1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
 	case 0x2a1: poly_4bp_lgd1m0std_asm(pDst, &gpu_unai.inn, count, DV(y)); break;
@@ -951,20 +961,20 @@ typedef void (*PP)(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count, s32 y);
 	TN,            TN,            TA((ub)|0x1a), TI((ub)|0x1b), TN,            TN,            TI((ub)|0x1e), TI((ub)|0x1f), \
 	TA((ub)|0x20), TA6((ub)|0x21),TA6((ub)|0x22),TA6((ub)|0x23),TI((ub)|0x24), TI((ub)|0x25), TI((ub)|0x26), TI((ub)|0x27), \
 	TN,            TN,            TA6((ub)|0x2a),TA6((ub)|0x2b),TN,            TN,            TI((ub)|0x2e), TI((ub)|0x2f), \
-	TN,            TN,            TI((ub)|0x32), TI((ub)|0x33), TN,            TN,            TI((ub)|0x36), TI((ub)|0x37), \
+	TN,            TN,            TA6((ub)|0x32),TA6((ub)|0x33),TN,            TN,            TI((ub)|0x36), TI((ub)|0x37), \
 	TN,            TN,            TA6((ub)|0x3a),TA6((ub)|0x3b),TN,            TN,            TI((ub)|0x3e), TI((ub)|0x3f), \
 	TA((ub)|0x40), TA6((ub)|0x41),TA6((ub)|0x42),TA6((ub)|0x43),TI((ub)|0x44), TI((ub)|0x45), TI((ub)|0x46), TI((ub)|0x47), \
 	TN,            TN,            TA6((ub)|0x4a),TA6((ub)|0x4b),TN,            TN,            TI((ub)|0x4e), TI((ub)|0x4f), \
-	TN,            TN,            TI((ub)|0x52), TI((ub)|0x53), TN,            TN,            TI((ub)|0x56), TI((ub)|0x57), \
+	TN,            TN,            TA6((ub)|0x52),TA6((ub)|0x53),TN,            TN,            TI((ub)|0x56), TI((ub)|0x57), \
 	TN,            TN,            TA6((ub)|0x5a),TA6((ub)|0x5b),TN,            TN,            TI((ub)|0x5e), TI((ub)|0x5f), \
 	TA6((ub)|0x60), TI((ub)|0x61), TI((ub)|0x62), TI((ub)|0x63), TI((ub)|0x64), TI((ub)|0x65), TI((ub)|0x66), TI((ub)|0x67), \
 	TN,            TN,            TI((ub)|0x6a), TI((ub)|0x6b), TN,            TN,            TI((ub)|0x6e), TI((ub)|0x6f), \
 	TN,            TN,            TI((ub)|0x72), TI((ub)|0x73), TN,            TN,            TI((ub)|0x76), TI((ub)|0x77), \
 	TN,            TN,            TI((ub)|0x7a), TI((ub)|0x7b), TN,            TN,            TI((ub)|0x7e), TI((ub)|0x7f), \
-	TN,            TA6((ub)|0x81),TN,            TI((ub)|0x83), TN,            TI((ub)|0x85), TN,            TI((ub)|0x87), \
-	TN,            TN,            TN,            TI((ub)|0x8b), TN,            TN,            TN,            TI((ub)|0x8f), \
-	TN,            TN,            TN,            TI((ub)|0x93), TN,            TN,            TN,            TI((ub)|0x97), \
-	TN,            TN,            TN,            TI((ub)|0x9b), TN,            TN,            TN,            TI((ub)|0x9f), \
+	TN,            TA6((ub)|0x81),TN,            TA6((ub)|0x83),TN,            TI((ub)|0x85), TN,            TI((ub)|0x87), \
+	TN,            TN,            TN,            TA6((ub)|0x8b),TN,            TN,            TN,            TI((ub)|0x8f), \
+	TN,            TN,            TN,            TA6((ub)|0x93),TN,            TN,            TN,            TI((ub)|0x97), \
+	TN,            TN,            TN,            TA6((ub)|0x9b),TN,            TN,            TN,            TI((ub)|0x9f), \
 	TN,            TA6((ub)|0xa1),TN,            TA6((ub)|0xa3),TN,            TI((ub)|0xa5), TN,            TI((ub)|0xa7), \
 	TN,            TN,            TN,            TA6((ub)|0xab),TN,            TN,            TN,            TI((ub)|0xaf), \
 	TN,            TN,            TN,            TI((ub)|0xb3), TN,            TN,            TN,            TI((ub)|0xb7), \
@@ -1002,10 +1012,12 @@ static void PolySpanLitClut(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count,
 	case 0x021: poly_4bp_lcd0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x023: poly_4bp_lcd0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x02b: poly_4bp_lcd0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x033: poly_4bp_lcd0m0st2_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x03b: poly_4bp_lcd0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x041: poly_8bp_lcd0m0std_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x043: poly_8bp_lcd0m0st0_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x04b: poly_8bp_lcd0m0st1_asm(pDst, &gpu_unai.inn, count); break;
+	case 0x053: poly_8bp_lcd0m0st2_asm(pDst, &gpu_unai.inn, count); break;
 	case 0x05b: poly_8bp_lcd0m0st3_asm(pDst, &gpu_unai.inn, count); break;
 	}
 }
@@ -1023,10 +1035,12 @@ static noinline PP PolyLitClut(PP driver, s32 area2, const le16_t *cba, bool &li
 	if      (driver == gpuPolySpanDrivers[0x021]) driver_lc = PolySpanLitClut<0x021>;
 	else if (driver == gpuPolySpanDrivers[0x023]) driver_lc = PolySpanLitClut<0x023>;
 	else if (driver == gpuPolySpanDrivers[0x02b]) driver_lc = PolySpanLitClut<0x02b>;
+	else if (driver == gpuPolySpanDrivers[0x033]) driver_lc = PolySpanLitClut<0x033>;
 	else if (driver == gpuPolySpanDrivers[0x03b]) driver_lc = PolySpanLitClut<0x03b>;
 	else if (driver == gpuPolySpanDrivers[0x041]) driver_lc = PolySpanLitClut<0x041>, n = 256;
 	else if (driver == gpuPolySpanDrivers[0x043]) driver_lc = PolySpanLitClut<0x043>, n = 256;
 	else if (driver == gpuPolySpanDrivers[0x04b]) driver_lc = PolySpanLitClut<0x04b>, n = 256;
+	else if (driver == gpuPolySpanDrivers[0x053]) driver_lc = PolySpanLitClut<0x053>, n = 256;
 	else if (driver == gpuPolySpanDrivers[0x05b]) driver_lc = PolySpanLitClut<0x05b>, n = 256;
 	else
 		return driver;
@@ -1045,7 +1059,10 @@ static noinline PP PolyLitClut(PP driver, s32 area2, const le16_t *cba, bool &li
 		else if (cy >= gpu_unai.DrawingArea[1] && cy < gpu_unai.DrawingArea[3] &&
 		         c + n > gpu_unai.DrawingArea[0] && c < gpu_unai.DrawingArea[2])
 			return driver;
-		poly_light_clut_asm(lut, cba, n, gpu_unai.inn.bgr0888);
+		if (driver == gpuPolySpanDrivers[0x033] || driver == gpuPolySpanDrivers[0x053])
+			poly_light_clut_st2_asm(lut, cba, n, gpu_unai.inn.bgr0888);
+		else
+			poly_light_clut_asm(lut, cba, n, gpu_unai.inn.bgr0888);
 		lit = true;
 	}
 	gpu_unai.inn.CBA = (le16_t *)lut;
