@@ -1242,35 +1242,31 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
 @ stack: u_inc, mask_v00u, dither_val/unused
 10: @ use_vinc:
 .if \lc && \bpp == 4 && \semit < 0
-    @ lit clut, no blending: r10/r11 are free, so carry the nibble shift
-    @ of the current texel instead of recomputing it from u
+    @ lit clut, no blending: r10/r11 are free; use ldrb nibble extract
+    @ and carry current u in r11 (TextureMask bits 2:0 are 7)
     mov     r8, r12               @ v_inc
     and     lr, r7, r6, lsr #(24-10)
     and     r12,r4, r6, lsl #10
     add     lr, r1, lr, lsl #1
-    mov     r11,r12,lsr #8
-    mov     r12,r12,lsr #13
-    and     r11,r11,#0x1c         @ nibble shift
-    ldr     r9, [lr, r12, lsl #2]
+    ldrb    r9, [lr, r12, lsr #11]
+    mov     r11,r4                @ current u (for bit 10 nibble select)
     add     r4, r4, r5            @ u_next
     add     r7, r7, r8            @ v_next
 2:
     and     lr, r7, r6, lsr #(24-10)
     and     r12,r4, r6, lsl #10
     add     lr, r1, lr, lsl #1
-    and     r10,r12,#0x1c00       @ next nibble shift << 8
-    mov     r12,r12,lsr #13
-    add     lr, lr, r12, lsl #2
-    mov     r12,r9, lsr r11
-    and     r12,r12,#0xf
-    ldr     r12,[r3, r12, lsl #2]
-    ldr     r9, [lr]              @ next texels
-    mov     r11,r10,lsr #8
+    tst     r11,#0x400
+    lsrne   r9, r9, #4
+    and     r10,r9, #0x0f
+    ldr     r10,[r3, r10, lsl #2]
+    ldrb    r9, [lr, r12, lsr #11] @ next texel byte
+    mov     r11,r4
     add     r4, r4, r5
     add     r0, r0, #2
     add     r7, r7, r8
-    tst     r12,r12
-    strhne  r12,[r0]
+    tst     r10,r10
+    strhne  r10,[r0]
     subs    r2, r2, #1
     bgt     2b
     add     sp, sp, #4*3
@@ -2063,6 +2059,245 @@ FUNCTION(poly_scan_gt_asm): @ (struct PolyScanSeg *st)
     ldr     r3, [r4, #0x38]        @ y
     add     r1, r1, r0, lsl #1
     ldr     r0, [r4, #0x28]        @ gpu
+    blx     r6
+1:
+    add     r12, r4, #0x68
+    ldmia   r12, {r0, r1, r2, r3, lr} @ g_dy[0..4]
+    add     r7, r7, r0
+    add     r8, r8, r1
+    add     r9, r9, r2
+    add     r10, r10, r3
+    add     r11, r11, lr
+    ldmia   r4, {r0, r1, r2, r3}   @ lx_lo, rx_lo, ldx_lo, ldx_hi
+    adds    r0, r0, r2
+    ldr     r2, [r4, #0x18]        @ lx_hi
+    adc     r2, r2, r3
+    add     r12, r4, #0x10
+    ldmia   r12, {r3, lr}          @ rdx_lo, rdx_hi
+    adds    r1, r1, r3
+    ldr     r3, [r4, #0x1c]        @ rx_hi
+    adc     r3, r3, lr
+    stmia   r4, {r0, r1}           @ lx_lo, rx_lo
+    add     r12, r4, #0x18
+    stmia   r12, {r2, r3}          @ lx_hi, rx_hi
+    add     r12, r4, #0x34
+    ldmia   r12, {r0, r1, r2}      @ pixel_base, y, ye
+    add     r0, r0, #2048
+    add     r1, r1, #1
+    stmia   r12, {r0, r1}
+    cmp     r1, r2
+    blt     0b
+    add     r12, r4, #0x40
+    stmia   r12, {r7, r8, r9, r10, r11}
+    ldmfd   sp!, {r4-r11, pc}
+    .cfi_endproc
+
+@ Direct 3-arg ARMv6 scanline runners: call poly_*_asm(pDst, inn, count) directly
+@ without the PolySpanMaybeAsm trampoline or loading gpu/y per scanline.
+
+FUNCTION(poly_scan_f_asm3): @ (struct PolyScanSeg *st)
+    .cfi_startproc
+    stmfd   sp!, {r4-r11, lr}
+    .cfi_def_cfa_offset 4*9
+    .cfi_rel_offset lr, 4*8
+    mov     r4, r0
+    ldr     r5, [r4, #0x2c]        @ inn
+    ldr     r6, [r4, #0x30]        @ direct 3-arg driver
+    add     r12, r4, #0x34
+    ldmia   r12, {r7, r8, r9}      @ pixel_base, y, ye
+    add     r12, r4, #0x18
+    ldmia   r12, {r10, r11}        @ lx_hi, rx_hi
+0:
+    add     r12, r4, #0x20
+    ldmia   r12, {r0, r1}          @ xmin, xmax
+    cmp     r10, r0
+    movgt   r0, r10
+    cmp     r11, r1
+    movlt   r1, r11
+    subs    r2, r1, r0
+    ble     1f
+    add     r0, r7, r0, lsl #1     @ pDst
+    mov     r1, r5                 @ inn
+    blx     r6
+1:
+    add     r7, r7, #2048
+    add     r8, r8, #1
+    ldmia   r4, {r0, r1, r2, r3, r12, lr}
+    adds    r0, r0, r2
+    adc     r10, r10, r3
+    adds    r1, r1, r12
+    adc     r11, r11, lr
+    stmia   r4, {r0, r1}
+    cmp     r8, r9
+    blt     0b
+    add     r12, r4, #0x18
+    stmia   r12, {r10, r11}
+    add     r12, r4, #0x34
+    stmia   r12, {r7, r8}
+    ldmfd   sp!, {r4-r11, pc}
+    .cfi_endproc
+
+FUNCTION(poly_scan_ft_asm3): @ (struct PolyScanSeg *st)
+    .cfi_startproc
+    stmfd   sp!, {r4-r11, lr}
+    .cfi_def_cfa_offset 4*9
+    .cfi_rel_offset lr, 4*8
+    mov     r4, r0
+    ldr     r5, [r4, #0x2c]        @ inn
+    ldr     r6, [r4, #0x30]        @ direct 3-arg driver
+    ldr     r7, [r4, #0x34]        @ pixel_base
+    add     r12, r4, #0x40
+    ldmia   r12, {r8, r9}          @ g_row[0..1]
+    add     r12, r4, #0x18
+    ldmia   r12, {r10, r11}        @ lx_hi, rx_hi
+0:
+    add     r12, r4, #0x20
+    ldmia   r12, {r0, r1}          @ xmin, xmax
+    cmp     r10, r0
+    movgt   r0, r10
+    cmp     r11, r1
+    movlt   r1, r11
+    subs    r2, r1, r0
+    ble     1f
+    add     r12, r4, #0x54
+    ldmia   r12, {r3, lr}          @ g_dx[0..1]
+    mla     r3, r0, r3, r8
+    mla     lr, r0, lr, r9
+    lsr     r3, r3, #6
+    lsr     lr, lr, #6
+    str     r3, [r5, #0x08]        @ inn->u
+    str     lr, [r5, #0x0c]        @ inn->v
+    add     r0, r7, r0, lsl #1     @ pDst
+    mov     r1, r5                 @ inn
+    blx     r6
+1:
+    add     r12, r4, #0x68
+    ldmia   r12, {r0, r1}          @ g_dy[0..1]
+    add     r8, r8, r0
+    add     r9, r9, r1
+    add     r7, r7, #2048
+    ldmia   r4, {r0, r1, r2, r3, r12, lr}
+    adds    r0, r0, r2
+    adc     r10, r10, r3
+    adds    r1, r1, r12
+    adc     r11, r11, lr
+    stmia   r4, {r0, r1}
+    add     r12, r4, #0x38
+    ldmia   r12, {r0, r1}          @ y, ye
+    add     r0, r0, #1
+    str     r0, [r4, #0x38]
+    cmp     r0, r1
+    blt     0b
+    add     r12, r4, #0x18
+    stmia   r12, {r10, r11}
+    str     r7, [r4, #0x34]
+    add     r12, r4, #0x40
+    stmia   r12, {r8, r9}
+    ldmfd   sp!, {r4-r11, pc}
+    .cfi_endproc
+
+FUNCTION(poly_scan_g_asm3): @ (struct PolyScanSeg *st)
+    .cfi_startproc
+    stmfd   sp!, {r4-r11, lr}
+    .cfi_def_cfa_offset 4*9
+    .cfi_rel_offset lr, 4*8
+    mov     r4, r0
+    ldr     r5, [r4, #0x2c]        @ inn
+    ldr     r6, [r4, #0x30]        @ direct 3-arg driver
+    add     r12, r4, #0x48
+    ldmia   r12, {r7, r8, r9}      @ g_row[2..4]
+    add     r12, r4, #0x18
+    ldmia   r12, {r10, r11}        @ lx_hi, rx_hi
+0:
+    add     r12, r4, #0x20
+    ldmia   r12, {r0, r1}          @ xmin, xmax
+    cmp     r10, r0
+    movgt   r0, r10
+    cmp     r11, r1
+    movlt   r1, r11
+    subs    r2, r1, r0
+    ble     1f
+    add     r12, r4, #0x5c
+    ldmia   r12, {r1, r3, lr}      @ g_dx[2..4]
+    mla     r1, r0, r1, r7
+    mla     r3, r0, r3, r8
+    mla     lr, r0, lr, r9
+    uxth    r1, r1, ror #8
+    lsr     r3, r3, #8
+    uxth    lr, lr, ror #8
+    orr     r1, r1, r3, lsl #16
+    str     r1, [r5, #0x28]        @ inn->gCol.raw32[0]
+    str     lr, [r5, #0x2c]        @ inn->gCol.raw32[1]
+    ldr     r1, [r4, #0x34]        @ pixel_base
+    add     r0, r1, r0, lsl #1     @ pDst
+    mov     r1, r5                 @ inn
+    blx     r6
+1:
+    add     r12, r4, #0x70
+    ldmia   r12, {r0, r1, r2}      @ g_dy[2..4]
+    add     r7, r7, r0
+    add     r8, r8, r1
+    add     r9, r9, r2
+    ldmia   r4, {r0, r1, r2, r3, r12, lr}
+    adds    r0, r0, r2
+    adc     r10, r10, r3
+    adds    r1, r1, r12
+    adc     r11, r11, lr
+    stmia   r4, {r0, r1}
+    add     r12, r4, #0x34
+    ldmia   r12, {r0, r1, r2}      @ pixel_base, y, ye
+    add     r0, r0, #2048
+    add     r1, r1, #1
+    stmia   r12, {r0, r1}
+    cmp     r1, r2
+    blt     0b
+    add     r12, r4, #0x18
+    stmia   r12, {r10, r11}
+    add     r12, r4, #0x48
+    stmia   r12, {r7, r8, r9}
+    ldmfd   sp!, {r4-r11, pc}
+    .cfi_endproc
+
+FUNCTION(poly_scan_gt_asm3): @ (struct PolyScanSeg *st)
+    .cfi_startproc
+    stmfd   sp!, {r4-r11, lr}
+    .cfi_def_cfa_offset 4*9
+    .cfi_rel_offset lr, 4*8
+    mov     r4, r0
+    ldr     r5, [r4, #0x2c]        @ inn
+    ldr     r6, [r4, #0x30]        @ direct 3-arg driver
+    add     r12, r4, #0x40
+    ldmia   r12, {r7, r8, r9, r10, r11} @ g_row[0..4]
+0:
+    add     r12, r4, #0x18
+    ldmia   r12, {r0, r1, r2, r3}  @ lx_hi, rx_hi, xmin, xmax
+    cmp     r0, r2
+    movlt   r0, r2
+    cmp     r1, r3
+    movgt   r1, r3
+    subs    r2, r1, r0
+    ble     1f
+    add     r12, r4, #0x54
+    ldmia   r12!, {r1, r3}         @ g_dx[0..1]
+    mla     r1, r0, r1, r7
+    mla     r3, r0, r3, r8
+    lsr     r1, r1, #6
+    lsr     r3, r3, #6
+    str     r1, [r5, #0x08]        @ inn->u
+    str     r3, [r5, #0x0c]        @ inn->v
+    ldmia   r12, {r1, r3, lr}      @ g_dx[2..4]
+    mla     r1, r0, r1, r9
+    mla     r3, r0, r3, r10
+    mla     lr, r0, lr, r11
+    uxth    r1, r1, ror #8
+    lsr     r3, r3, #8
+    uxth    lr, lr, ror #8
+    orr     r1, r1, r3, lsl #16
+    str     r1, [r5, #0x28]        @ inn->gCol.raw32[0]
+    str     lr, [r5, #0x2c]        @ inn->gCol.raw32[1]
+    ldr     r1, [r4, #0x34]        @ pixel_base
+    add     r0, r1, r0, lsl #1     @ pDst
+    mov     r1, r5                 @ inn
     blx     r6
 1:
     add     r12, r4, #0x68

@@ -175,12 +175,16 @@ void gpuSendPacketFunction(const int PRIM)
 			if (!gpu_unai.frameskip.skipGPU)
 			{
 				NULL_GPU();
-				PP driver = gpuPolySpanDrivers[
+				u32 driver_idx =
 					(gpu_unai.blit_mask?1024:0) |
 					Blending_Mode |
-					gpu_unai.Masking | Blending | gpu_unai.PixelMSB
-				];
+					gpu_unai.Masking | Blending | gpu_unai.PixelMSB;
+				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyF(packet, driver, false, POLYTYPE_F, PolySpanDirectAsm(driver_idx));
+#else
 				gpuDrawPolyF(packet, driver, false);
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyF(0x%x)\n",PRIM));
 			}
@@ -210,7 +214,11 @@ void gpuSendPacketFunction(const int PRIM)
 				}
 
 				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyFT(packet, driver, false, POLYTYPE_FT, PolySpanDirectAsm(driver_idx));
+#else
 				gpuDrawPolyFT(packet, driver, false);
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyFT(0x%x)\n",PRIM));
 			}
@@ -223,12 +231,16 @@ void gpuSendPacketFunction(const int PRIM)
 			if (!gpu_unai.frameskip.skipGPU)
 			{
 				NULL_GPU();
-				PP driver = gpuPolySpanDrivers[
+				u32 driver_idx =
 					(gpu_unai.blit_mask?1024:0) |
 					Blending_Mode |
-					gpu_unai.Masking | Blending | gpu_unai.PixelMSB
-				];
+					gpu_unai.Masking | Blending | gpu_unai.PixelMSB;
+				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyF(packet, driver, true, POLYTYPE_F, PolySpanDirectAsm(driver_idx)); // is_quad = true
+#else
 				gpuDrawPolyF(packet, driver, true); // is_quad = true
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyF(0x%x) (4-pt QUAD)\n",PRIM));
 			}
@@ -258,7 +270,11 @@ void gpuSendPacketFunction(const int PRIM)
 				}
 
 				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyFT(packet, driver, true, POLYTYPE_FT, PolySpanDirectAsm(driver_idx)); // is_quad = true
+#else
 				gpuDrawPolyFT(packet, driver, true); // is_quad = true
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyFT(0x%x) (4-pt QUAD)\n",PRIM));
 			}
@@ -275,13 +291,17 @@ void gpuSendPacketFunction(const int PRIM)
 				// this is an untextured poly, so CF_LIGHT (texture blend)
 				// shouldn't apply. Until the original array of template
 				// instantiation ptrs is fixed, we're stuck with this. (TODO)
-				PP driver = gpuPolySpanDrivers[
+				u32 driver_idx =
 					(gpu_unai.blit_mask?1024:0) |
 					Dithering |
 					Blending_Mode |
-					gpu_unai.Masking | Blending | 129 | gpu_unai.PixelMSB
-				];
+					gpu_unai.Masking | Blending | 129 | gpu_unai.PixelMSB;
+				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyG(packet, driver, false, PolySpanDirectAsm(driver_idx));
+#else
 				gpuDrawPolyG(packet, driver, false);
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyG(0x%x)\n",PRIM));
 			}
@@ -296,13 +316,17 @@ void gpuSendPacketFunction(const int PRIM)
 				NULL_GPU();
 				gpuSetCLUT    (le32_to_u32(gpu_unai.PacketBuffer.U4[2]) >> 16);
 				gpuSetTexture (le32_to_u32(gpu_unai.PacketBuffer.U4[5]) >> 16);
-				PP driver = gpuPolySpanDrivers[
+				u32 driver_idx =
 					(gpu_unai.blit_mask?1024:0) |
 					Dithering |
 					Blending_Mode | gpu_unai.TEXT_MODE |
-					gpu_unai.Masking | Blending | ((Lighting)?129:0) | gpu_unai.PixelMSB
-				];
+					gpu_unai.Masking | Blending | ((Lighting)?129:0) | gpu_unai.PixelMSB;
+				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyGT(packet, driver, false, PolySpanDirectAsm(driver_idx));
+#else
 				gpuDrawPolyGT(packet, driver, false);
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyGT(0x%x)\n",PRIM));
 			}
@@ -316,13 +340,17 @@ void gpuSendPacketFunction(const int PRIM)
 			{
 				NULL_GPU();
 				// See notes regarding '129' for 0x30..0x33 further above -senquack
-				PP driver = gpuPolySpanDrivers[
+				u32 driver_idx =
 					(gpu_unai.blit_mask?1024:0) |
 					Dithering |
 					Blending_Mode |
-					gpu_unai.Masking | Blending | 129 | gpu_unai.PixelMSB
-				];
+					gpu_unai.Masking | Blending | 129 | gpu_unai.PixelMSB;
+				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyG(packet, driver, true, PolySpanDirectAsm(driver_idx)); // is_quad = true
+#else
 				gpuDrawPolyG(packet, driver, true); // is_quad = true
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyG(0x%x) (4-pt QUAD)\n",PRIM));
 			}
@@ -337,13 +365,17 @@ void gpuSendPacketFunction(const int PRIM)
 				NULL_GPU();
 				gpuSetCLUT    (le32_to_u32(gpu_unai.PacketBuffer.U4[2]) >> 16);
 				gpuSetTexture (le32_to_u32(gpu_unai.PacketBuffer.U4[5]) >> 16);
-				PP driver = gpuPolySpanDrivers[
+				u32 driver_idx =
 					(gpu_unai.blit_mask?1024:0) |
 					Dithering |
 					Blending_Mode | gpu_unai.TEXT_MODE |
-					gpu_unai.Masking | Blending | ((Lighting)?129:0) | gpu_unai.PixelMSB
-				];
+					gpu_unai.Masking | Blending | ((Lighting)?129:0) | gpu_unai.PixelMSB;
+				PP driver = gpuPolySpanDrivers[driver_idx];
+#ifdef HAVE_ARMV6
+				gpuDrawPolyGT(packet, driver, true, PolySpanDirectAsm(driver_idx)); // is_quad = true
+#else
 				gpuDrawPolyGT(packet, driver, true); // is_quad = true
+#endif
 				gpu_unai.fb_dirty = true;
 				DO_LOG(("gpuDrawPolyGT(0x%x) (4-pt QUAD)\n",PRIM));
 			}

@@ -1026,22 +1026,69 @@ static void PolySpanLitClut(const gpu_unai_t &gpu_unai, le16_t *pDst, u32 count,
 // a poly with the doubled visible area of about 'area2' at most, with
 // inn.CBA set for it. 'cba' is the real CLUT, 'lit' tells if it has been
 // lit for this poly already.
-static noinline PP PolyLitClut(PP driver, s32 area2, const le16_t *cba, bool &lit)
+typedef void (*PPAsm3)(void *pDst, const gpu_unai_inner_t *inn, int count);
+
+static const PPAsm3 gpuPolySpanAsm3[256] = {
+	/* 0x00 */ poly_utx_l0d0m0std_asm, poly_utx_l0d0m0std_asm, poly_utx_l0d0m0st0_asm, NULL, NULL, NULL, NULL, NULL,
+	/* 0x08 */ NULL, NULL, poly_utx_l0d0m0st1_asm, NULL, NULL, NULL, NULL, NULL,
+	/* 0x10 */ NULL, NULL, poly_utx_l0d0m0st2_asm, NULL, NULL, NULL, NULL, NULL,
+	/* 0x18 */ NULL, NULL, poly_utx_l0d0m0st3_asm, NULL, NULL, NULL, NULL, NULL,
+	/* 0x20 */ poly_4bp_l0d0m0std_asm, poly_4bp_l1d0m0std_asm, poly_4bp_l0d0m0st0_asm, poly_4bp_l1d0m0st0_asm, NULL, NULL, NULL, NULL,
+	/* 0x28 */ NULL, NULL, poly_4bp_l0d0m0st1_asm, poly_4bp_l1d0m0st1_asm, NULL, NULL, NULL, NULL,
+	/* 0x30 */ NULL, NULL, poly_4bp_l0d0m0st2_asm, poly_4bp_l1d0m0st2_asm, NULL, NULL, NULL, NULL,
+	/* 0x38 */ NULL, NULL, poly_4bp_l0d0m0st3_asm, poly_4bp_l1d0m0st3_asm, NULL, NULL, NULL, NULL,
+	/* 0x40 */ poly_8bp_l0d0m0std_asm, poly_8bp_l1d0m0std_asm, poly_8bp_l0d0m0st0_asm, poly_8bp_l1d0m0st0_asm, NULL, NULL, NULL, NULL,
+	/* 0x48 */ NULL, NULL, poly_8bp_l0d0m0st1_asm, poly_8bp_l1d0m0st1_asm, NULL, NULL, NULL, NULL,
+	/* 0x50 */ NULL, NULL, poly_8bp_l0d0m0st2_asm, poly_8bp_l1d0m0st2_asm, NULL, NULL, NULL, NULL,
+	/* 0x58 */ NULL, NULL, poly_8bp_l0d0m0st3_asm, poly_8bp_l1d0m0st3_asm, NULL, NULL, NULL, NULL,
+	/* 0x60 */ poly_16bp_l0d0m0std_asm, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0x68 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0x70 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0x78 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0x80 */ NULL, poly_utx_g1d0m0std_asm, NULL, poly_utx_g1d0m0st0_asm, NULL, NULL, NULL, NULL,
+	/* 0x88 */ NULL, NULL, NULL, poly_utx_g1d0m0st1_asm, NULL, NULL, NULL, NULL,
+	/* 0x90 */ NULL, NULL, NULL, poly_utx_g1d0m0st2_asm, NULL, NULL, NULL, NULL,
+	/* 0x98 */ NULL, NULL, NULL, poly_utx_g1d0m0st3_asm, NULL, NULL, NULL, NULL,
+	/* 0xa0 */ NULL, poly_4bp_lgd0m0std_asm, NULL, poly_4bp_lgd0m0st0_asm, NULL, NULL, NULL, NULL,
+	/* 0xa8 */ NULL, NULL, NULL, poly_4bp_lgd0m0st1_asm, NULL, NULL, NULL, NULL,
+	/* 0xb0 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0xb8 */ NULL, NULL, NULL, poly_4bp_lgd0m0st3_asm, NULL, NULL, NULL, NULL,
+	/* 0xc0 */ NULL, poly_8bp_lgd0m0std_asm, NULL, poly_8bp_lgd0m0st0_asm, NULL, NULL, NULL, NULL,
+	/* 0xc8 */ NULL, NULL, NULL, poly_8bp_lgd0m0st1_asm, NULL, NULL, NULL, NULL,
+	/* 0xd0 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0xd8 */ NULL, NULL, NULL, poly_8bp_lgd0m0st3_asm, NULL, NULL, NULL, NULL,
+	/* 0xe0 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0xe8 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0xf0 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	/* 0xf8 */ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+};
+
+static inline PPAsm3 PolySpanDirectAsm(u32 idx)
+{
+	if (idx < 256)
+		return gpuPolySpanAsm3[idx];
+	if ((idx & ~1u) == 0x200)
+		return poly_utx_l0d0m0std_asm;
+	return NULL;
+}
+
+static noinline PP PolyLitClut(PP driver, s32 area2, const le16_t *cba, bool &lit, PPAsm3 *direct_out = NULL)
 {
 	static u32 lut[256] __attribute__((aligned(32)));
 	u32 n = 16, c, cy;
 	PP driver_lc;
+	PPAsm3 asm3_lc;
 
-	if      (driver == gpuPolySpanDrivers[0x021]) driver_lc = PolySpanLitClut<0x021>;
-	else if (driver == gpuPolySpanDrivers[0x023]) driver_lc = PolySpanLitClut<0x023>;
-	else if (driver == gpuPolySpanDrivers[0x02b]) driver_lc = PolySpanLitClut<0x02b>;
-	else if (driver == gpuPolySpanDrivers[0x033]) driver_lc = PolySpanLitClut<0x033>;
-	else if (driver == gpuPolySpanDrivers[0x03b]) driver_lc = PolySpanLitClut<0x03b>;
-	else if (driver == gpuPolySpanDrivers[0x041]) driver_lc = PolySpanLitClut<0x041>, n = 256;
-	else if (driver == gpuPolySpanDrivers[0x043]) driver_lc = PolySpanLitClut<0x043>, n = 256;
-	else if (driver == gpuPolySpanDrivers[0x04b]) driver_lc = PolySpanLitClut<0x04b>, n = 256;
-	else if (driver == gpuPolySpanDrivers[0x053]) driver_lc = PolySpanLitClut<0x053>, n = 256;
-	else if (driver == gpuPolySpanDrivers[0x05b]) driver_lc = PolySpanLitClut<0x05b>, n = 256;
+	if      (driver == gpuPolySpanDrivers[0x021]) driver_lc = PolySpanLitClut<0x021>, asm3_lc = poly_4bp_lcd0m0std_asm;
+	else if (driver == gpuPolySpanDrivers[0x023]) driver_lc = PolySpanLitClut<0x023>, asm3_lc = poly_4bp_lcd0m0st0_asm;
+	else if (driver == gpuPolySpanDrivers[0x02b]) driver_lc = PolySpanLitClut<0x02b>, asm3_lc = poly_4bp_lcd0m0st1_asm;
+	else if (driver == gpuPolySpanDrivers[0x033]) driver_lc = PolySpanLitClut<0x033>, asm3_lc = poly_4bp_lcd0m0st2_asm;
+	else if (driver == gpuPolySpanDrivers[0x03b]) driver_lc = PolySpanLitClut<0x03b>, asm3_lc = poly_4bp_lcd0m0st3_asm;
+	else if (driver == gpuPolySpanDrivers[0x041]) driver_lc = PolySpanLitClut<0x041>, asm3_lc = poly_8bp_lcd0m0std_asm, n = 256;
+	else if (driver == gpuPolySpanDrivers[0x043]) driver_lc = PolySpanLitClut<0x043>, asm3_lc = poly_8bp_lcd0m0st0_asm, n = 256;
+	else if (driver == gpuPolySpanDrivers[0x04b]) driver_lc = PolySpanLitClut<0x04b>, asm3_lc = poly_8bp_lcd0m0st1_asm, n = 256;
+	else if (driver == gpuPolySpanDrivers[0x053]) driver_lc = PolySpanLitClut<0x053>, asm3_lc = poly_8bp_lcd0m0st2_asm, n = 256;
+	else if (driver == gpuPolySpanDrivers[0x05b]) driver_lc = PolySpanLitClut<0x05b>, asm3_lc = poly_8bp_lcd0m0st3_asm, n = 256;
 	else
 		return driver;
 	if (area2 < (s32)POLY_LIT_CLUT_AREA2(n))
@@ -1066,6 +1113,8 @@ static noinline PP PolyLitClut(PP driver, s32 area2, const le16_t *cba, bool &li
 		lit = true;
 	}
 	gpu_unai.inn.CBA = (le16_t *)lut;
+	if (direct_out)
+		*direct_out = asm3_lc;
 	return driver_lc;
 }
 #endif // HAVE_ARMV6

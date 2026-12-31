@@ -145,6 +145,10 @@ void poly_scan_f_asm(struct PolyScanSeg *st);
 void poly_scan_ft_asm(struct PolyScanSeg *st);
 void poly_scan_g_asm(struct PolyScanSeg *st);
 void poly_scan_gt_asm(struct PolyScanSeg *st);
+void poly_scan_f_asm3(struct PolyScanSeg *st);
+void poly_scan_ft_asm3(struct PolyScanSeg *st);
+void poly_scan_g_asm3(struct PolyScanSeg *st);
+void poly_scan_gt_asm3(struct PolyScanSeg *st);
 
 #endif // HAVE_ARMV6
 

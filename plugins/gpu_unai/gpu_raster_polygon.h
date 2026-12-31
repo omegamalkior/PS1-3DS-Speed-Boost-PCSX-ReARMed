@@ -307,7 +307,11 @@ next_row:
 ///////////////////////////////////////////////////////////////////////////////
 template<int TYPE>
 static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
-	u32 is_quad = 0, const le16_t *cba = NULL, bool *clut_lit = NULL)
+	u32 is_quad = 0, const le16_t *cba = NULL, bool *clut_lit = NULL
+#ifdef HAVE_ARMV6
+	, PPAsm3 direct_asm = NULL
+#endif
+	)
 {
 	const int texturing = TYPE & POLYATTR_TEXTURE;
 	const int gouraud   = TYPE & POLYATTR_GOURAUD;
@@ -397,7 +401,7 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 			s32 x_clip_max = Min2<s32>(c->x + x_off, xmax);
 			s32 box_area2  = (x_clip_max - x_clip_min) * (y_end - y) * 2;
 			gpuPolySpanDriver = PolyLitClut(gpuPolySpanDriver,
-				Min2(area2, box_area2) << is_quad, cba, *clut_lit);
+				Min2(area2, box_area2) << is_quad, cba, *clut_lit, &direct_asm);
 		}
 	}
 #endif
@@ -414,8 +418,14 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 
 	// attribute planes: value(x, y) = base + x * dx + (y - a.y) * dy,
 	// g_row[] is the value at (0, y) during the row loop
+#if defined(HAVE_ARMV6)
+	PolyScanSeg st;
+	s32 *g_dx = st.g_dx, *g_dy = st.g_dy;
+	u32 *g_row = st.g_row;
+#else
 	s32 g_dx[5], g_dy[5];
 	u32 g_row[5];
+#endif
 	if (texturing || gouraud) {
 		u32 shift, recip = polyAreaRecip(abs(area), shift);
 		s32 x10 = b->x - a->x, x21 = c->x - b->x;
@@ -465,21 +475,13 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 		(void)sizeof(poly_scan_chk_dx);    (void)sizeof(poly_scan_chk_dy);
 		(void)sizeof(poly_scan_chk_u);     (void)sizeof(poly_scan_chk_gcol);
 
-		PolyScanSeg st;
 		st.xmin = xmin;
 		st.xmax = xmax;
 		st.gpu = &gpu_unai;
 		st.inn = &gpu_unai.inn;
-		st.driver = (void *)gpuPolySpanDriver;
+		st.driver = direct_asm ? (void *)direct_asm : (void *)gpuPolySpanDriver;
 		st.pixel_base = PixelBase;
 		st.y = y;
-		if (texturing || gouraud) {
-			for (int i = a_first; i < a_end; i++) {
-				st.g_row[i] = g_row[i];
-				st.g_dx[i] = g_dx[i];
-				st.g_dy[i] = g_dy[i];
-			}
-		}
 		for (int seg = 0; seg < 2; seg++) {
 			s32 ye = seg ? y_end : Min2(ys, y_end);
 			if (st.y >= ye)
@@ -495,10 +497,17 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 			st.ldx_lo = (u32)ldx; st.ldx_hi = (s32)(ldx >> 32);
 			st.rdx_lo = (u32)rdx; st.rdx_hi = (s32)(rdx >> 32);
 			st.ye = ye;
-			if (TYPE == POLYTYPE_F)       poly_scan_f_asm(&st);
-			else if (TYPE == POLYTYPE_FT) poly_scan_ft_asm(&st);
-			else if (TYPE == POLYTYPE_G)  poly_scan_g_asm(&st);
-			else                          poly_scan_gt_asm(&st);
+			if (__builtin_expect(direct_asm != NULL, 1)) {
+				if (TYPE == POLYTYPE_F)       poly_scan_f_asm3(&st);
+				else if (TYPE == POLYTYPE_FT) poly_scan_ft_asm3(&st);
+				else if (TYPE == POLYTYPE_G)  poly_scan_g_asm3(&st);
+				else                          poly_scan_gt_asm3(&st);
+			} else {
+				if (TYPE == POLYTYPE_F)       poly_scan_f_asm(&st);
+				else if (TYPE == POLYTYPE_FT) poly_scan_ft_asm(&st);
+				else if (TYPE == POLYTYPE_G)  poly_scan_g_asm(&st);
+				else                          poly_scan_gt_asm(&st);
+			}
 			if (seg == 0) {
 				if (shorts_left)
 					el.x = ((s64)st.rx_hi << 32) | st.rx_lo;
@@ -578,7 +587,11 @@ next_row:
 gpuDrawPolyF - Flat-shaded, untextured poly
 ----------------------------------------------------------------------*/
 void gpuDrawPolyF(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad,
-	PolyType ptype = POLYTYPE_F)
+	PolyType ptype = POLYTYPE_F
+#ifdef HAVE_ARMV6
+	, PPAsm3 direct_asm = NULL
+#endif
+	)
 {
 	// Set up bgr555 color to be used across calls in inner driver
 	gpu_unai.inn.PixelData = GPU_RGB16(le32_to_u32(packet.U4[0]));
@@ -586,16 +599,26 @@ void gpuDrawPolyF(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad
 	PolyVertex vbuf[4];
 	polyInitVertexBuffer(vbuf, packet, ptype, is_quad);
 
+#ifdef HAVE_ARMV6
+	polyDrawTriangle<POLYTYPE_F>(&vbuf[0], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+	if (is_quad)
+		polyDrawTriangle<POLYTYPE_F>(&vbuf[1], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+#else
 	polyDrawTriangle<POLYTYPE_F>(&vbuf[0], gpuPolySpanDriver);
 	if (is_quad)
 		polyDrawTriangle<POLYTYPE_F>(&vbuf[1], gpuPolySpanDriver);
+#endif
 }
 
 /*----------------------------------------------------------------------
 gpuDrawPolyFT - Flat-shaded, textured poly
 ----------------------------------------------------------------------*/
 void gpuDrawPolyFT(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad,
-	PolyType ptype = POLYTYPE_FT)
+	PolyType ptype = POLYTYPE_FT
+#ifdef HAVE_ARMV6
+	, PPAsm3 direct_asm = NULL
+#endif
+	)
 {
 	// r8/g8/b8 used if texture-blending & dithering is applied (24-bit light)
 	gpu_unai.inn.r8 = packet.U1[0];
@@ -609,43 +632,69 @@ void gpuDrawPolyFT(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_qua
 	if (ptype == POLYTYPE_FT) {
 		le16_t * const cba = gpu_unai.inn.CBA;
 		bool clut_lit = false;
-		polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver, is_quad, cba, &clut_lit);
+		polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver, is_quad, cba, &clut_lit, direct_asm);
 		if (is_quad)
-			polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver, is_quad, cba, &clut_lit);
+			polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver, is_quad, cba, &clut_lit, direct_asm);
 		gpu_unai.inn.CBA = cba;
 	} else
 #endif
 	{
+#ifdef HAVE_ARMV6
+		polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+		if (is_quad)
+			polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+#else
 		polyDrawTriangle<POLYTYPE_FT>(&vbuf[0], gpuPolySpanDriver);
 		if (is_quad)
 			polyDrawTriangle<POLYTYPE_FT>(&vbuf[1], gpuPolySpanDriver);
+#endif
 	}
 }
 
 /*----------------------------------------------------------------------
 gpuDrawPolyG - Gouraud-shaded, untextured poly
 ----------------------------------------------------------------------*/
-void gpuDrawPolyG(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad)
+void gpuDrawPolyG(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad
+#ifdef HAVE_ARMV6
+	, PPAsm3 direct_asm = NULL
+#endif
+	)
 {
 	PolyVertex vbuf[4];
 	polyInitVertexBuffer(vbuf, packet, POLYTYPE_G, is_quad);
 
+#ifdef HAVE_ARMV6
+	polyDrawTriangle<POLYTYPE_G>(&vbuf[0], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+	if (is_quad)
+		polyDrawTriangle<POLYTYPE_G>(&vbuf[1], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+#else
 	polyDrawTriangle<POLYTYPE_G>(&vbuf[0], gpuPolySpanDriver);
 	if (is_quad)
 		polyDrawTriangle<POLYTYPE_G>(&vbuf[1], gpuPolySpanDriver);
+#endif
 }
 
 /*----------------------------------------------------------------------
 gpuDrawPolyGT - Gouraud-shaded, textured poly
 ----------------------------------------------------------------------*/
-void gpuDrawPolyGT(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad)
+void gpuDrawPolyGT(const PtrUnion packet, const PP gpuPolySpanDriver, u32 is_quad
+#ifdef HAVE_ARMV6
+	, PPAsm3 direct_asm = NULL
+#endif
+	)
 {
 	PolyVertex vbuf[4];
 	polyInitVertexBuffer(vbuf, packet, POLYTYPE_GT, is_quad);
 
+#ifdef HAVE_ARMV6
+	polyDrawTriangle<POLYTYPE_GT>(&vbuf[0], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+	if (is_quad)
+		polyDrawTriangle<POLYTYPE_GT>(&vbuf[1], gpuPolySpanDriver, 0, NULL, NULL, direct_asm);
+#else
 	polyDrawTriangle<POLYTYPE_GT>(&vbuf[0], gpuPolySpanDriver);
 	if (is_quad)
 		polyDrawTriangle<POLYTYPE_GT>(&vbuf[1], gpuPolySpanDriver);
+#endif
 }
 
 #endif /* __GPU_UNAI_GPU_RASTER_POLYGON_H__ */
