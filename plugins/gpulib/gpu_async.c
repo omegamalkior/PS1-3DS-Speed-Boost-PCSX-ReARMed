@@ -75,6 +75,9 @@ struct psx_gpu_async
   scond_t *cond_add;
   uint32_t ex_regs[8]; // state at render time, native endian
   uint32_t cmd_buffer[AGPU_BUF_LEN];
+#if defined(_3DS)
+  uint32_t buffer_origin;
+#endif
   uint32_t pos_area;
   struct pos_drawarea draw_areas[AGPU_AREAS_CNT];
   struct {
@@ -160,7 +163,11 @@ static int do_add_pos(struct psx_gpu_async *agpu, const void *list, int list_wor
   if (space < list_words)
     return 0;
 
+#if defined(_3DS)
+  pos = (pos_added - agpu->buffer_origin) & AGPU_BUF_MASK;
+#else
   pos = pos_added & AGPU_BUF_MASK;
+#endif
   left = AGPU_BUF_LEN - pos;
   if (left < list_words) {
     memset(&agpu->cmd_buffer[pos], 0, left * 4);
@@ -240,6 +247,13 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
   assert(agpu);
   pos_added = agpu->pos_added;
   if (RDPOS(agpu->idle) && pos_added == RDPOS(agpu->pos_used)) {
+#if defined(_3DS)
+    /* Keep logical positions for the draw-area and wait code. Start a new
+     * batch at the front only after the previous batch has drained and the
+     * worker has gone idle. Publish before waking the worker. */
+    uint32_t off = (-(uintptr_t)&agpu->cmd_buffer[0] & 31u) / 4;
+    WRPOS(agpu->buffer_origin, pos_added - off);
+#endif
     // do the cheap stuff directly to avoid thread wakeup/sync
     for (; pos < list_len; pos++) {
       uint32_t ecmd = LE32TOH(list_data[pos]);
@@ -485,7 +499,11 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
   while (!agpu->exit)
   {
     int len = RDPOS(agpu->pos_added) - agpu->pos_used;
+#if defined(_3DS)
+    int pos = (agpu->pos_used - RDPOS(agpu->buffer_origin)) & AGPU_BUF_MASK;
+#else
     int pos = agpu->pos_used & AGPU_BUF_MASK;
+#endif
     int done, cycles_dummy = 0, cmd = -1;
     assert(len >= 0);
     if (len == 0 && !renderer_dirty) {
