@@ -712,25 +712,39 @@ poly_untex_st_m poly_utx_l0d0m0st2_asm, 2
 @ r0: dst          r7 : b16_inc
 @ r1: r16          r8 : 0x001f001f
 @ r2: count        r9 : scratch
-@ r3: g16
+@ r3: g16          r10: scratch (pair0)
 @ r4: b16
-@ r5: r16_inc      r12: scratch
+@ r5: r16_inc      r12: scratch (pair1)
 @ r6: g16_inc      lr : scratch
 FUNCTION(poly_utx_g1d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int count)
     .cfi_startproc
-    stmfd   sp!, {r4-r9,lr}
-    .cfi_def_cfa_offset 4*7
-    .cfi_rel_offset lr, 4*6
-    ldrh    r3, [r1, #0x2a]       @ g16
-    ldrh    r4, [r1, #0x2c]       @ b16
-    ldrh    r5, [r1, #0x30]       @ r16_inc
-    ldrh    r6, [r1, #0x32]       @ g16_inc
-    ldrh    r7, [r1, #0x34]       @ b16_inc
-    ldrh    r1, [r1, #0x28]       @ r16
+    cmp     r2, #1
+    bne     3f
+    @ Zero-spill leaf fast path for 1-pixel Gouraud spans
+    ldr     r3, [r1, #0x28]       @ g16|r16
+    ldrh    r1, [r1, #0x2c]       @ b16
+    mov     r12, r3, lsr #11
+    and     r12, r12, #0x1f
+    lsr     r3, r3, #27
+    lsr     r1, r1, #11
+    orr     r12, r12, r3, lsl #5
+    orr     r12, r12, r1, lsl #10
+    strh    r12, [r0]
+    bx      lr
+3:
+    stmfd   sp!, {r4-r10,lr}
+    .cfi_def_cfa_offset 4*8
+    .cfi_rel_offset lr, 4*7
+    ldr     r12, [r1, #0x28]      @ g16|r16
+    ldrh    r4,  [r1, #0x2c]      @ b16
+    ldr     lr,  [r1, #0x30]      @ g16_inc|r16_inc
+    ldrh    r7,  [r1, #0x34]      @ b16_inc
+    uxth    r1,  r12              @ r16
+    lsr     r3,  r12, #16         @ g16
+    uxth    r5,  lr               @ r16_inc
+    lsr     r6,  lr,  #16         @ g16_inc
     mov     r8, #0x1f
     pkhbt   r8, r8, r8, lsl #16   @ 0x001f001f
-    cmp     r2, #1
-    beq     2f @ do_one
     tst     r0, #2
     beq     0f @ pairs
 2: @ do_one:
@@ -760,7 +774,32 @@ FUNCTION(poly_utx_g1d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int c
     uadd16  r5, r5, r5            @ r_inc *= 2
     uadd16  r6, r6, r6
     uadd16  r7, r7, r7
-0: @ pairs_loop
+    subs    r2, r2, #4
+    blt     5f
+4: @ quads_loop (4 pixels per iteration via stmia)
+    and     r10,r8, r1, lsr #11   @ pair0 r
+    and     r9, r8, r3, lsr #11   @ pair0 g
+    and     lr, r8, r4, lsr #11   @ pair0 b
+    uadd16  r1, r1, r5
+    uadd16  r3, r3, r6
+    uadd16  r4, r4, r7
+    orr     r10,r10,r9, lsl #5
+    orr     r10,r10,lr, lsl #10
+    and     r9, r8, r1, lsr #11   @ pair1 r
+    and     r12,r8, r3, lsr #11   @ pair1 g
+    and     lr, r8, r4, lsr #11   @ pair1 b
+    uadd16  r1, r1, r5
+    uadd16  r3, r3, r6
+    uadd16  r4, r4, r7
+    orr     r12,r9, r12,lsl #5
+    orr     r12,r12,lr, lsl #10
+    subs    r2, r2, #4
+    stmia   r0!, {r10, r12}
+    bge     4b
+5:
+    adds    r2, r2, #4
+    beq     1f
+6: @ pairs_tail (1..3 pixels remaining)
     and     r9, r8, r1, lsr #11   @ r
     and     r12,r8, r3, lsr #11   @ g
     and     lr, r8, r4, lsr #11   @ b
@@ -771,11 +810,11 @@ FUNCTION(poly_utx_g1d0m0std_asm): @ (void *d, const gpu_unai_inner_t *inn, int c
     orr     r12,r12,lr ,lsl #10
     subs    r2, r2, #2
     strpl   r12,[r0], #4
-    bgt     0b
+    bgt     6b
 
     strhmi  r12,[r0], #2
 1: @ return
-    ldmfd   sp!, {r4-r9,pc}
+    ldmfd   sp!, {r4-r10,pc}
     .cfi_endproc
 
 
