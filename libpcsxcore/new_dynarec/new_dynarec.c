@@ -8887,6 +8887,11 @@ static noinline void pass1b_bt(struct compile_state *st)
 static noinline void pass2b_unneeded_regs(struct compile_state *st,
   int istart, int iend, int r)
 {
+#ifdef _3DS
+  static int p2b_steps;
+  if (r == 0)
+    p2b_steps = 0;
+#endif
   int i;
   uint64_t u,gte_u,b,gte_b;
   uint64_t temp_u,temp_gte_u=0;
@@ -8904,6 +8909,10 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
 
   for (i=iend;i>=istart;i--)
   {
+#ifdef _3DS
+    if (r > 0)
+      p2b_steps++;
+#endif
     //printf("unneeded registers i=%d (%d,%d) r=%d\n",i,istart,iend,r);
     if(dops[i].is_jump)
     {
@@ -8949,7 +8958,11 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
           gte_unneeded[i]=temp_gte_u;
           // Only go three levels deep.  This recursion can take an
           // excessive amount of time if there are a lot of nested loops.
+#ifdef _3DS
+          if(r<2 && p2b_steps < 16384) {
+#else
           if(r<2) {
+#endif
             pass2b_unneeded_regs(st, (cinfo[i].ba - st->start)>>2, i-1, r+1);
           }else{
             st->unneeded_reg[(cinfo[i].ba - st->start)>>2]=1;
