@@ -238,6 +238,69 @@ GPU_INLINE void polyEdgeInit(PolyEdge &e, const PolyVtx &p, const PolyVtx &q, s3
 	e.dx = (s64)(q.y > p.y ? d : -d) << sh;
 }
 
+#if defined(HAVE_ARMV6)
+template<int TYPE>
+static noinline void polyDrawTriangleIlace(PP gpuPolySpanDriver,
+	const PolyVtx *s0p, const PolyVtx *s0q, const PolyVtx *s1p, const PolyVtx *s1q,
+	PolyEdge el, bool shorts_left, s32 y, s32 ys, s32 y_end, s32 xmin, s32 xmax,
+	le16_t *PixelBase, u32 *g_row, const s32 *g_dx, const s32 *g_dy,
+	int li, int pi, int pif)
+{
+	const int texturing = TYPE & POLYATTR_TEXTURE;
+	const int gouraud   = TYPE & POLYATTR_GOURAUD;
+	const int a_first   = texturing ? 0 : 2;
+	const int a_end     = gouraud ? 5 : 2;
+	PolyEdge es;
+
+	for (int seg = 0; seg < 2; seg++)
+	{
+		s32 ye = seg ? y_end : Min2(ys, y_end);
+		if (y >= ye)
+			continue;
+		if (seg == 0)
+			polyEdgeInit(es, *s0p, *s0q, y);
+		else
+			polyEdgeInit(es, *s1p, *s1q, y);
+		s64 lx  = shorts_left ? es.x  : el.x,  rx  = shorts_left ? el.x  : es.x;
+		s64 ldx = shorts_left ? es.dx : el.dx, rdx = shorts_left ? el.dx : es.dx;
+
+		for (; y < ye; y++, PixelBase += FRAME_WIDTH, lx += ldx, rx += rdx)
+		{
+			if ((y&li) || (y&pi)==pif)
+				goto next_row;
+			{
+				s32 xa = (s32)(lx >> 32), xb = (s32)(rx >> 32);
+				if (xa < xmin) xa = xmin;
+				if (xb > xmax) xb = xmax;
+				if (xb <= xa)
+					goto next_row;
+
+				if (texturing) {
+					gpu_unai.inn.u = (g_row[0] + (u32)xa * (u32)g_dx[0]) >> 6;
+					gpu_unai.inn.v = (g_row[1] + (u32)xa * (u32)g_dx[1]) >> 6;
+				}
+				if (gouraud) {
+					u32 r16 = ((g_row[2] + (u32)xa * (u32)g_dx[2]) >> 8) & 0xffffu;
+					u32 g16 = ((g_row[3] + (u32)xa * (u32)g_dx[3]) >> 8) & 0xffffu;
+					u32 b16 = ((g_row[4] + (u32)xa * (u32)g_dx[4]) >> 8) & 0xffffu;
+					gpu_unai.inn.gCol.raw32[0] = r16 | (g16 << 16);
+					gpu_unai.inn.gCol.raw32[1] = b16;
+				}
+				gpuPolySpanDriver(gpu_unai, PixelBase + xa, xb - xa, y);
+			}
+next_row:
+			for (int i = a_first; i < a_end; i++)
+				g_row[i] += g_dy[i];
+		}
+
+		if (shorts_left)
+			el.x = rx;
+		else
+			el.x = lx;
+	}
+}
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // polyDrawTriangle()
 //  Draws the triangle tri[0..2], interpolating the attributes of TYPE.
@@ -381,6 +444,72 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 	int pif=(ProgressiveInterlaceEnabled()?(gpu_unai.prog_ilace_flag?(gpu_unai.inn.ilace_mask+1):0):1);
 	u32 ilace_any = (u32)li | (u32)pi;
 
+#if defined(HAVE_ARMV6)
+	if (__builtin_expect(ilace_any != 0, 0)) {
+		polyDrawTriangleIlace<TYPE>(gpuPolySpanDriver, s0p, s0q, s1p, s1q, el,
+			shorts_left, y, ys, y_end, xmin, xmax, PixelBase,
+			g_row, g_dx, g_dy, li, pi, pif);
+		return;
+	}
+	{
+		typedef char poly_scan_chk_lx_hi[(offsetof(PolyScanSeg, lx_hi) == 0x18) ? 1 : -1];
+		typedef char poly_scan_chk_xmin[(offsetof(PolyScanSeg, xmin) == 0x20) ? 1 : -1];
+		typedef char poly_scan_chk_gpu[(offsetof(PolyScanSeg, gpu) == 0x28) ? 1 : -1];
+		typedef char poly_scan_chk_row[(offsetof(PolyScanSeg, g_row) == 0x40) ? 1 : -1];
+		typedef char poly_scan_chk_dx[(offsetof(PolyScanSeg, g_dx) == 0x54) ? 1 : -1];
+		typedef char poly_scan_chk_dy[(offsetof(PolyScanSeg, g_dy) == 0x68) ? 1 : -1];
+		typedef char poly_scan_chk_u[(offsetof(gpu_unai_inner_t, u) == 0x08) ? 1 : -1];
+		typedef char poly_scan_chk_gcol[(offsetof(gpu_unai_inner_t, gCol) == 0x28) ? 1 : -1];
+		(void)sizeof(poly_scan_chk_lx_hi); (void)sizeof(poly_scan_chk_xmin);
+		(void)sizeof(poly_scan_chk_gpu);   (void)sizeof(poly_scan_chk_row);
+		(void)sizeof(poly_scan_chk_dx);    (void)sizeof(poly_scan_chk_dy);
+		(void)sizeof(poly_scan_chk_u);     (void)sizeof(poly_scan_chk_gcol);
+
+		PolyScanSeg st;
+		st.xmin = xmin;
+		st.xmax = xmax;
+		st.gpu = &gpu_unai;
+		st.inn = &gpu_unai.inn;
+		st.driver = (void *)gpuPolySpanDriver;
+		st.pixel_base = PixelBase;
+		st.y = y;
+		if (texturing || gouraud) {
+			for (int i = a_first; i < a_end; i++) {
+				st.g_row[i] = g_row[i];
+				st.g_dx[i] = g_dx[i];
+				st.g_dy[i] = g_dy[i];
+			}
+		}
+		for (int seg = 0; seg < 2; seg++) {
+			s32 ye = seg ? y_end : Min2(ys, y_end);
+			if (st.y >= ye)
+				continue;
+			if (seg == 0)
+				polyEdgeInit(es, *s0p, *s0q, st.y);
+			else
+				polyEdgeInit(es, *s1p, *s1q, st.y);
+			s64 lx  = shorts_left ? es.x  : el.x,  rx  = shorts_left ? el.x  : es.x;
+			s64 ldx = shorts_left ? es.dx : el.dx, rdx = shorts_left ? el.dx : es.dx;
+			st.lx_lo = (u32)lx;   st.lx_hi = (s32)(lx >> 32);
+			st.rx_lo = (u32)rx;   st.rx_hi = (s32)(rx >> 32);
+			st.ldx_lo = (u32)ldx; st.ldx_hi = (s32)(ldx >> 32);
+			st.rdx_lo = (u32)rdx; st.rdx_hi = (s32)(rdx >> 32);
+			st.ye = ye;
+			if (TYPE == POLYTYPE_F)       poly_scan_f_asm(&st);
+			else if (TYPE == POLYTYPE_FT) poly_scan_ft_asm(&st);
+			else if (TYPE == POLYTYPE_G)  poly_scan_g_asm(&st);
+			else                          poly_scan_gt_asm(&st);
+			if (seg == 0) {
+				if (shorts_left)
+					el.x = ((s64)st.rx_hi << 32) | st.rx_lo;
+				else
+					el.x = ((s64)st.lx_hi << 32) | st.lx_lo;
+			}
+		}
+		return;
+	}
+#else
+
 	for (int seg = 0; seg < 2; seg++)
 	{
 		s32 ye = seg ? y_end : Min2(ys, y_end);
@@ -438,6 +567,7 @@ next_row:
 		else
 			el.x = lx;
 	}
+#endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////
