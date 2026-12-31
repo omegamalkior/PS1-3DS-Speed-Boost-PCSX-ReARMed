@@ -1101,41 +1101,39 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     and     lr, r7, r6, lsr #(24-10)
     and     r7, r4, r6, lsl #10
     add     r1, r1, lr, lsl #1
-    mov     r7, r7, lsr #(13 - (\bpp / 8 * 3))
+    mov     r7, r7, lsr #(11 - (\bpp / 8))
     mov     r6, r6, lsl #10
 #ifdef HAVE_ARMV6
-    add     r12,r1, r7, lsl #(2 - (\bpp / 8 * 2))
+    add     r12,r1, r7
     pld_    r12,#2048          @ next line
 #endif
 0:
 .if \light || \semit >= 0  @ else this is done before branching
     subs    r2, r2, #1
     and     r7, r4, r6
-    mov     r7, r7, lsr #(13 - (\bpp / 8 * 3))
+    mov     r7, r7, lsr #(11 - (\bpp / 8))
     bmi     1f
 .endif
 .if \bpp == 4
-    ldr     lr, [r1, r7, lsl #2]
-    lsr     r12,r4, #8
-    and     r12,r12,#0x1c
-    sub     r12,r12,#1
-    mov     r12,lr, ror r12
+    ldrb    lr, [r1, r7]
+    tst     r4, #0x400
+    lsrne   lr, lr, #4
+    and     r12,lr, #0x0f
     add     r4, r4, r5
-    and     r12,r12,#0x1e
 .else
     ldrb    r12,[r1, r7]
     add     r4, r4, r5
-    add     r12,r12,r12
 .endif
 .if \lc
-    ldr     r12,[r3, r12, lsl #1]
+    ldr     r12,[r3, r12, lsl #2]
 .else
+    add     r12,r12,r12
     ldrsh   r12,[r3, r12]
 .endif
     add     r0, r0, #2
 .if !\light && \semit < 0
     and     r7, r4, r6
-    mov     r7, r7, lsr #(13 - (\bpp / 8 * 3))
+    mov     r7, r7, lsr #(11 - (\bpp / 8))
     tst     r12,r12
     strhne  r12,[r0]
     subs    r2, r2, #1
@@ -1248,12 +1246,8 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     and     lr, r7, r6, lsr #(24-10) @ l_v & (l_v_msk=mask_v00u>>14)
     and     r12,r4, r6, lsl #10
     add     lr, r1, lr, lsl #1
-    mov     r12,r12,lsr #(13 - (\bpp / 8 * 3))
-.if \bpp == 4
-    ldr     r9, [lr, r12, lsl #2]
-.else
+    mov     r12,r12,lsr #(11 - (\bpp / 8))
     ldrb    r9, [lr, r12]
-.endif
     add     r4, r4, r5            @ u_next
     add     r7, r7, r8            @ v_next
 0:
@@ -1265,37 +1259,27 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count[, u32 dv])
     and     lr, r7, r6, lsr #(24-10) @ l_v & (l_v_msk=mask_v00u>>14)
     and     r12,r4, r6, lsl #10
     add     lr, r1, lr, lsl #1
-.if \bpp == 4
-    mov     r12,r12,lsr #13
-    add     lr, lr, r12, lsl #2
-.else
-    add     lr, lr, r12, lsr #10
-.endif
+    add     lr, lr, r12, lsr #(11 - (\bpp / 8))
     @pld     [lr]                  @ doesn't help?
 .if \bpp == 4
     sub     r12,r4, r5            @ undo u_next
-    lsr     r12,r12,#8
-    and     r12,r12,#0x1c
-    sub     r12,r12,#1
+    tst     r12,#0x400
+    lsrne   r9, r9, #4
+    and     r12,r9, #0x0f
     add     r4, r4, r5            @ u_next_next
-    mov     r12,r9, ror r12
-    and     r12,r12,#0x1e
 .else
+    mov     r12,r9
     add     r4, r4, r5            @ u_next_next
-    add     r12,r9, r9
 .endif
     @ load the pixel
 .if \lc
-    ldr     r12,[r3, r12, lsl #1]
+    ldr     r12,[r3, r12, lsl #2]
 .else
+    add     r12,r12,r12
     ldrsh   r12,[r3, r12]
 .endif
     @ the slow next texel load:
-.if \bpp == 4
-    ldr     r9, [lr]
-.else
     ldrb    r9, [lr]
-.endif
     add     r0, r0, #2
     add     r7, r7, r8            @ v_next_next
 .if !\light && \semit < 0
@@ -1546,25 +1530,17 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     usub16  r6, r6, r7            @ g16|r16  adjust for loop
     usub16  r2, r2, r8            @ b16
 .if \bpp == 4
-    bic     r9, r9, #7            @ align U to an eight-texel word
+    bic     r9, r9, #1            @ align U to a two-texel byte
 .endif
     stmia   sp, {r7-r9}           @ save gr16_inc, b16_inc, mask_v00u
     @ load the first texel:
     and     lr, r5, r9, lsr #(24-10) @ l_v & (l_v_msk=mask_v00u>>14)
     and     r12,r4, r9, lsl #10
     add     lr, r1, lr, lsl #1
-.if \bpp == 4
-    mov     r12,r12,lsr #13
-.else
-    mov     r12,r12,lsr #10
-.endif
+    mov     r12,r12,lsr #(11 - (\bpp / 8))
     add     r4, r4, r10           @ u_next
     add     r5, r5, r11           @ v_next
-.if \bpp == 4
-    ldr     r7, [lr, r12, lsl #2]
-.else
     ldrb    r7, [lr, r12]
-.endif
 .if \is_dither || \semit >= 0
     strd    r10, r11, [sp, #0x10] @ save u_inc, v_inc
 .endif
@@ -1580,12 +1556,11 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     @ process texels
 .if \bpp == 4
     sub     r12,r4, r10           @ undo u_next
-    lsr     r12,r12,#8
-    and     r12,r12,#0x1c
-    sub     r12,r12,#1
-    mov     r12,r7, ror r12
+    tst     r12,#0x400
+    lsrne   r7, r7, #4
+    and     r12,r7, #0x0f
     add     r4, r4, r10           @ u_next_next
-    and     r12,r12,#0x1e
+    add     r12,r12,r12
 .else
     add     r12,r7, r7
     add     r4, r4, r10           @ u_next_next
@@ -1594,11 +1569,7 @@ FUNCTION(\name): @ (void *d, const gpu_unai_inner_t *inn, int count, u32 dv)
     @ load the pixel
     ldrsh   r12,[r3, r12]
     @ the slow next texel load:
-.if \bpp == 4
-    ldr     r7, [lr, r8, lsr #11]
-.else
-    ldrb    r7, [lr, r8, lsr #10]
-.endif
+    ldrb    r7, [lr, r8, lsr #(11 - (\bpp / 8))]
     ldmia   sp, {r9, lr}          @ gr16_inc, b16_inc
     uadd16  r6, r6, r9            @ g16|r16 current
     uadd16  r2, r2, lr            @ b16 current
