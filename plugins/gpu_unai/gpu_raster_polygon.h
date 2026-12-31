@@ -379,6 +379,7 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 	int li=gpu_unai.inn.ilace_mask;
 	int pi=(ProgressiveInterlaceEnabled()?(gpu_unai.inn.ilace_mask+1):0);
 	int pif=(ProgressiveInterlaceEnabled()?(gpu_unai.prog_ilace_flag?(gpu_unai.inn.ilace_mask+1):0):1);
+	u32 ilace_any = (u32)li | (u32)pi;
 
 	for (int seg = 0; seg < 2; seg++)
 	{
@@ -395,7 +396,7 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 
 		for (; y < ye; y++, PixelBase += FRAME_WIDTH, lx += ldx, rx += rdx)
 		{
-			if ((y&li) || (y&pi)==pif)
+			if (__builtin_expect(ilace_any != 0, 0) && ((y&li) || (y&pi)==pif))
 				goto next_row;
 			{
 				s32 xa = (s32)(lx >> 32), xb = (s32)(rx >> 32);
@@ -409,12 +410,20 @@ static void polyDrawTriangle(const PolyVertex *tri, PP gpuPolySpanDriver,
 					gpu_unai.inn.v = (g_row[1] + (u32)xa * (u32)g_dx[1]) >> 6;
 				}
 				if (gouraud) {
+#if defined(HAVE_ARMV6)
+					u32 r16 = ((g_row[2] + (u32)xa * (u32)g_dx[2]) >> 8) & 0xffffu;
+					u32 g16 = ((g_row[3] + (u32)xa * (u32)g_dx[3]) >> 8) & 0xffffu;
+					u32 b16 = ((g_row[4] + (u32)xa * (u32)g_dx[4]) >> 8) & 0xffffu;
+					gpu_unai.inn.gCol.raw32[0] = r16 | (g16 << 16);
+					gpu_unai.inn.gCol.raw32[1] = b16;
+#else
 					gpu_unai.inn.gCol = (gcol_t){{
 						(u16)((g_row[2] + (u32)xa * (u32)g_dx[2]) >> 8),
 						(u16)((g_row[3] + (u32)xa * (u32)g_dx[3]) >> 8),
 						(u16)((g_row[4] + (u32)xa * (u32)g_dx[4]) >> 8),
 						0
 					}};
+#endif
 				}
 				gpuPolySpanDriver(gpu_unai, PixelBase + xa, xb - xa, y);
 			}
