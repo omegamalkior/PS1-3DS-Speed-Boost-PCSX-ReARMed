@@ -1854,9 +1854,9 @@ poly_4bpp_g_asm_m poly_8bp_lgd1m0st3_asm, 1,  3, 8
 
 FUNCTION(poly_scan_f_asm): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x28]        @ gpu
     ldr     r6, [r4, #0x30]        @ driver
@@ -1892,14 +1892,14 @@ FUNCTION(poly_scan_f_asm): @ (struct PolyScanSeg *st)
     stmia   r12, {r10, r11}        @ lx_hi, rx_hi
     add     r12, r4, #0x34
     stmia   r12, {r7, r8}          @ pixel_base, y
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 FUNCTION(poly_scan_ft_asm): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ driver
@@ -1952,14 +1952,14 @@ FUNCTION(poly_scan_ft_asm): @ (struct PolyScanSeg *st)
     str     r7, [r4, #0x34]
     add     r12, r4, #0x40
     stmia   r12, {r8, r9}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 FUNCTION(poly_scan_g_asm): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ driver
@@ -2015,14 +2015,14 @@ FUNCTION(poly_scan_g_asm): @ (struct PolyScanSeg *st)
     stmia   r12, {r10, r11}
     add     r12, r4, #0x48
     stmia   r12, {r7, r8, r9}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 FUNCTION(poly_scan_gt_asm): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ driver
@@ -2089,7 +2089,7 @@ FUNCTION(poly_scan_gt_asm): @ (struct PolyScanSeg *st)
     blt     0b
     add     r12, r4, #0x40
     stmia   r12, {r7, r8, r9, r10, r11}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 @ Direct 3-arg ARMv6 scanline runners: call poly_*_asm(pDst, inn, count) directly
@@ -2097,9 +2097,9 @@ FUNCTION(poly_scan_gt_asm): @ (struct PolyScanSeg *st)
 
 FUNCTION(poly_scan_f_asm3): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ direct 3-arg driver
@@ -2134,14 +2134,14 @@ FUNCTION(poly_scan_f_asm3): @ (struct PolyScanSeg *st)
     stmia   r12, {r10, r11}
     add     r12, r4, #0x34
     stmia   r12, {r7, r8}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 FUNCTION(poly_scan_ft_asm3): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ direct 3-arg driver
@@ -2193,14 +2193,14 @@ FUNCTION(poly_scan_ft_asm3): @ (struct PolyScanSeg *st)
     str     r7, [r4, #0x34]
     add     r12, r4, #0x40
     stmia   r12, {r8, r9}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 FUNCTION(poly_scan_g_asm3): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ direct 3-arg driver
@@ -2255,14 +2255,14 @@ FUNCTION(poly_scan_g_asm3): @ (struct PolyScanSeg *st)
     stmia   r12, {r10, r11}
     add     r12, r4, #0x48
     stmia   r12, {r7, r8, r9}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 FUNCTION(poly_scan_gt_asm3): @ (struct PolyScanSeg *st)
     .cfi_startproc
-    stmfd   sp!, {r4-r11, lr}
-    .cfi_def_cfa_offset 4*9
-    .cfi_rel_offset lr, 4*8
+    stmfd   sp!, {r3-r11, lr}
+    .cfi_def_cfa_offset 4*10
+    .cfi_rel_offset lr, 4*9
     mov     r4, r0
     ldr     r5, [r4, #0x2c]        @ inn
     ldr     r6, [r4, #0x30]        @ direct 3-arg driver
@@ -2328,7 +2328,7 @@ FUNCTION(poly_scan_gt_asm3): @ (struct PolyScanSeg *st)
     blt     0b
     add     r12, r4, #0x40
     stmia   r12, {r7, r8, r9, r10, r11}
-    ldmfd   sp!, {r4-r11, pc}
+    ldmfd   sp!, {r3-r11, pc}
     .cfi_endproc
 
 #endif // HAVE_ARMV6
